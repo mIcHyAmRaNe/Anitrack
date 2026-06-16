@@ -1,5 +1,3 @@
-"""Trailer thumbnail that opens the YouTube trailer on click."""
-
 from __future__ import annotations
 
 from PyQt6.QtCore import Qt, QUrl
@@ -7,31 +5,37 @@ from PyQt6.QtGui import QDesktopServices, QMouseEvent, QPixmap
 from PyQt6.QtWidgets import QVBoxLayout, QWidget
 from qfluentwidgets import CaptionLabel, ImageLabel
 
+from ...config.app_config import AppConfig
 from ...services.image_cache import image_loader
 
 
 class TrailerWidget(QWidget):
-    THUMB_HEIGHT = 200
-
     def __init__(self, trailer_data: dict, parent: QWidget | None = None) -> None:
         if not isinstance(trailer_data, dict):
             raise TypeError(f"Expected dict, got {type(trailer_data).__name__}")
         super().__init__(parent)
         self._youtube_url = trailer_data.get("url", "")
         self._thumb_url = ""
-        self.setFixedHeight(self.THUMB_HEIGHT + 40)
+
+        theme = AppConfig.theme()
+        thumb_h = theme.get("ui", "cards", "trailer", "thumb_height", default=200)
+        extra_h = theme.get("ui", "cards", "trailer", "widget_extra_height", default=40)
+        radius = theme.get("ui", "cards", "trailer", "radius", default=10)
+        spacing = theme.get("ui", "cards", "trailer", "spacing", default=4)
+
+        self.setFixedHeight(thumb_h + extra_h)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
 
         self.thumb = ImageLabel(self)
-        self.thumb.setBorderRadius(10, 10, 10, 10)
-        self.thumb.setFixedHeight(self.THUMB_HEIGHT)
+        self.thumb.setBorderRadius(radius, radius, radius, radius)
+        self.thumb.setFixedHeight(thumb_h)
 
         self.hint = CaptionLabel("Click to play trailer on YouTube", self)
         self.hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(4)
+        layout.setSpacing(spacing)
         layout.addWidget(self.thumb)
         layout.addWidget(self.hint)
 

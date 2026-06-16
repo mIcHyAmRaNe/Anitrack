@@ -1,20 +1,48 @@
-"""Application constants and platform-specific path resolution.
-
-All values returned here are computed on demand and may create directories on
-disk. AppConfig is intentionally a class-of-classmethods: there is no global
-state to mutate, and tests can override individual values by monkeypatching.
-"""
-
 from __future__ import annotations
 
 import os
 from pathlib import Path
 
+from PyQt6.QtGui import QIcon
+
+from qfluentwidgets import FluentIconBase
+from qfluentwidgets.common import writeSvg, isDarkTheme
+from qfluentwidgets.common.config import Theme
+from qfluentwidgets.common.icon import SvgIconEngine
+
+from ..theme import ThemeConfig
+from ..theme import load_theme as _load_theme_config
+
 _APP_NAME = "anitrack"
 
 
+class _SvgIcon(FluentIconBase):
+    _LIGHT_FILL = "#4c4f69"
+    _DARK_FILL = "#c6d0f5"
+
+    def __init__(self, path: str) -> None:
+        super().__init__()
+        self._icon_path = path
+
+    def path(self, theme=Theme.AUTO) -> str:
+        return self._icon_path
+
+    def icon(self, theme=Theme.AUTO, color=None):
+        if color:
+            return super().icon(theme, color)
+        path = self.path(theme)
+        is_dark = isDarkTheme() if theme == Theme.AUTO else (theme == Theme.DARK)
+        fill = self._DARK_FILL if is_dark else self._LIGHT_FILL
+        return QIcon(SvgIconEngine(writeSvg(path, fill=fill)))
+
+    def render(self, painter, rect, theme=Theme.AUTO, indexes=None, **attributes):
+        is_dark = isDarkTheme() if theme == Theme.AUTO else (theme == Theme.DARK)
+        fill = self._DARK_FILL if is_dark else self._LIGHT_FILL
+        attributes.setdefault("fill", fill)
+        super().render(painter, rect, theme, indexes, **attributes)
+
+
 def _platform_base(env_var: str, *fallback: Path) -> Path:
-    """Resolve a platform base directory from an env var, with a fallback."""
     value = os.environ.get(env_var)
     if value:
         return Path(value)
@@ -24,7 +52,6 @@ def _platform_base(env_var: str, *fallback: Path) -> Path:
 
 
 def _local_app_data_dir() -> Path:
-    """Stable, writable per-user data directory (used for logs, library)."""
     if os.name == "nt":
         return (
             _platform_base("LOCALAPPDATA", Path.home() / "AppData" / "Local")
@@ -34,7 +61,6 @@ def _local_app_data_dir() -> Path:
 
 
 def _cache_base_dir() -> Path:
-    """Writable per-user cache directory."""
     if os.name == "nt":
         return (
             _platform_base("LOCALAPPDATA", Path.home() / "AppData" / "Local")
@@ -45,12 +71,6 @@ def _cache_base_dir() -> Path:
 
 
 class AppConfig:
-    # ---- Metadata --------------------------------------------------------------
-
-    @classmethod
-    def load(cls) -> None:
-        """Compatibility hook invoked at startup. Reserved for future use."""
-
     @classmethod
     def app_name(cls) -> str:
         return "Anitrack"
@@ -58,8 +78,6 @@ class AppConfig:
     @classmethod
     def app_version(cls) -> str:
         return "0.1.0"
-
-    # ---- Typography ------------------------------------------------------------
 
     @classmethod
     def font_family(cls) -> str:
@@ -69,19 +87,17 @@ class AppConfig:
     def font_size(cls) -> int:
         return 10
 
-    # ---- API -------------------------------------------------------------------
-
     @classmethod
     def search_results_limit(cls) -> int:
-        return 24
+        return 32
 
     @classmethod
     def suggestions_limit(cls) -> int:
-        return 14
+        return 16
 
     @classmethod
     def characters_limit(cls) -> int:
-        return 20
+        return 17
 
     @classmethod
     def api_base_url(cls) -> str:
@@ -98,8 +114,6 @@ class AppConfig:
     @classmethod
     def api_min_interval(cls) -> float:
         return 0.4
-
-    # ---- Paths -----------------------------------------------------------------
 
     @classmethod
     def data_dir(cls) -> Path:
@@ -124,3 +138,17 @@ class AppConfig:
         path = cls.data_dir() / "logs"
         path.mkdir(parents=True, exist_ok=True)
         return path
+
+    _ICONS_DIR: Path = Path(__file__).resolve().parent.parent / "resources" / "icons"
+
+    @classmethod
+    def icon_path(cls, name: str) -> str:
+        return str(cls._ICONS_DIR / name)
+
+    @classmethod
+    def themed_icon(cls, name: str) -> QIcon:
+        return _SvgIcon(cls.icon_path(name)).icon()
+
+    @classmethod
+    def theme(cls) -> ThemeConfig:
+        return _load_theme_config()

@@ -1,5 +1,3 @@
-"""Sync HTTP client for the Jikan v4 API with disk caching and rate limiting."""
-
 from __future__ import annotations
 
 import json
@@ -16,7 +14,7 @@ from ..models.anime import validate_mal_id
 
 
 class JikanError(RuntimeError):
-    """Raised when the Jikan API returns an error or all retries are exhausted."""
+    pass
 
 
 def _validate_query(query: str) -> None:
@@ -77,6 +75,17 @@ class JikanClient:
             return path
         return "\x00".join((path, json.dumps(params, sort_keys=True)))
 
+    def close(self) -> None:
+        """Release the underlying HTTP session and disk cache handles."""
+        try:
+            self._session.close()
+        except Exception:
+            logger.debug("Failed to close httpx session", exc_info=True)
+        try:
+            self._cache.close()
+        except Exception:
+            logger.debug("Failed to close API disk cache", exc_info=True)
+
     def _check_offline(self) -> None:
         now = time.monotonic()
         if now - self._offline_checked > 30.0:
@@ -103,35 +112,24 @@ class JikanClient:
         return data
 
     def _request_with_retries(self, url: str, params: dict[str, Any] | None) -> Any:
-        """Execute a single request with retry/backoff. Raise ``JikanError`` on failure."""
-        last_error: Exception | None = None
         for attempt in range(self._max_retries):
             self._throttle()
             try:
                 resp = self._session.get(url, params=params)
             except httpx.RequestError as exc:
-                last_error = exc
-                delay = 1.5 * (2**attempt)
+                if attempt == self._max_retries - 1:
+                    raise JikanError(str(exc)) from exc
                 logger.warning(
                     "Network error (attempt {}/{}): {}",
                     attempt + 1,
                     self._max_retries,
                     exc,
                 )
-                time.sleep(delay)
-                continue
-            if resp.status_code == 429:
-                delay = 2.0 * (2**attempt)
-                logger.warning(
-                    "Rate limited (attempt {}/{}), backing off {}s",
-                    attempt + 1,
-                    self._max_retries,
-                    delay,
-                )
-                time.sleep(delay)
+                time.sleep(1.5 * (2**attempt))
                 continue
             if resp.status_code >= 500:
-                last_error = JikanError(f"Server error {resp.status_code}")
+                if attempt == self._max_retries - 1:
+                    raise JikanError(f"Server error {resp.status_code}")
                 delay = 1.5 * (2**attempt)
                 logger.warning(
                     "Server error {} (attempt {}/{}), retrying in {}s",
@@ -142,12 +140,22 @@ class JikanClient:
                 )
                 time.sleep(delay)
                 continue
+            if resp.status_code == 429:
+                if attempt == self._max_retries - 1:
+                    raise JikanError(f"Rate limited after {self._max_retries} retries")
+                delay = 2.0 * (2**attempt)
+                logger.warning(
+                    "Rate limited (attempt {}/{}), backing off {}s",
+                    attempt + 1,
+                    self._max_retries,
+                    delay,
+                )
+                time.sleep(delay)
+                continue
             if resp.status_code >= 400:
                 raise JikanError(f"Client error {resp.status_code}: {url}")
             return resp.json()
-        raise JikanError(
-            str(last_error) if last_error else "Request failed after all retries"
-        )
+        raise JikanError("Request failed after all retries")
 
     def search_anime(
         self,
@@ -160,7 +168,7 @@ class JikanClient:
     ) -> dict[str, Any]:
         _validate_query(query)
         _validate_limit(limit)
-        params: dict[str, Any] = {
+        params = {
             "q": query.strip(),
             "page": page,
             "limit": limit,
@@ -197,7 +205,6 @@ class JikanClient:
     def _data(
         self, path: str, params: dict[str, Any] | None = None, *, cache_ttl: float = 0
     ) -> Any:
-        """Return ``.get("data")`` (or an empty container) from a Jikan response."""
         return self._get(path, params, cache_ttl=cache_ttl).get("data")
 
 
@@ -209,3 +216,15 @@ def client() -> JikanClient:
     if _client is None:
         _client = JikanClient()
     return _client
+
+
+def shutdown_client() -> None:
+    """Close the singleton Jikan client's HTTP session and disk cache."""
+    global _client
+    if _client is None:
+        return
+    try:
+        _client.close()
+    except Exception:
+        logger.debug("Failed to close Jikan client cleanly", exc_info=True)
+    _client = None

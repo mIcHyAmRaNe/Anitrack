@@ -1,22 +1,24 @@
-"""Library list pages — one per AnimeStatus filter."""
-
 from __future__ import annotations
 
-from PyQt6.QtCore import QEvent, Qt, QUrl
+from PyQt6.QtCore import QEvent, QSize, Qt, QUrl
 from PyQt6.QtGui import QDesktopServices
 from PyQt6.QtWidgets import (
+    QFrame,
     QHBoxLayout,
     QHeaderView,
-    QLabel,
-    QPushButton,
     QSizePolicy,
+    QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
 from qfluentwidgets import (
     Action,
+    BodyLabel,
     CaptionLabel,
     ComboBox,
+    FlowLayout,
+    IconWidget,
+    ImageLabel,
     MessageBox,
     RoundMenu,
     SearchLineEdit,
@@ -26,15 +28,21 @@ from qfluentwidgets import (
     ToolTipFilter,
     TransparentToolButton,
 )
-from qfluentwidgets import FluentIcon as FIF
 
+from ...config.app_config import AppConfig
 from ...models.anime import Anime, AnimeStatus
 from ...models.library import get_library
 from ...services.image_cache import image_loader
+from ..actions import (
+    current_status,
+    make_pill_badge,
+    remove_from_library,
+    set_favorite,
+    set_status,
+    short_airing_label,
+)
 from ..signal_bus import signalBus
 
-_SELECTED = "\u2611"  # ☑
-_UNSELECTED = "\u2610"  # ☐
 _EMPTY_FILTERS: dict[AnimeStatus, str] = {
     AnimeStatus.WATCHING: "You're not watching anything yet.",
     AnimeStatus.COMPLETED: "No completed anime yet.",
@@ -44,9 +52,16 @@ _EMPTY_FILTERS: dict[AnimeStatus, str] = {
 }
 
 
-def _centered_widget(child: QWidget, margins=(8, 0, 8, 0)) -> QWidget:
-    """Wrap ``child`` in a QWidget whose layout centres it horizontally."""
+def _centered_widget(
+    child: QWidget,
+    margins=(8, 0, 8, 0),
+    *,
+    min_h: int | None = None,
+) -> QWidget:
     holder = QWidget()
+    holder.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+    if min_h is not None and min_h > 0:
+        holder.setMinimumHeight(min_h)
     layout = QHBoxLayout(holder)
     layout.setContentsMargins(*margins)
     layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -54,11 +69,15 @@ def _centered_widget(child: QWidget, margins=(8, 0, 8, 0)) -> QWidget:
     return holder
 
 
-class _ThumbLabel(QLabel):
-    def __init__(self, url: str, parent: QWidget | None = None) -> None:
+class _ThumbLabel(ImageLabel):
+    def __init__(self, url: str, parent: QWidget | None = None) -> None:  # type: ignore[override]
         super().__init__(parent)
         self._url = url
-        self.setFixedSize(50, 70)
+        theme = AppConfig.theme()
+        self.setFixedSize(
+            theme.get("ui", "pages", "list", "thumb_size", "width", default=50),
+            theme.get("ui", "pages", "list", "thumb_size", "height", default=70),
+        )
         self.setScaledContents(False)
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
         if url:
@@ -75,8 +94,31 @@ class _ThumbLabel(QLabel):
             )
 
 
+class _CenteredItem(QTableWidgetItem):
+    def __init__(self, text: str) -> None:
+        super().__init__(text)
+        self.setTextAlignment(
+            Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignHCenter
+        )
+
+
+def _badge_cell(text: str, role: str, row_height: int) -> QWidget:
+    if not text:
+        fallback = BodyLabel("\u2014")
+        fallback.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        return _centered_widget(fallback, min_h=row_height)
+    badge = make_pill_badge(text, role)
+    return _centered_widget(badge, min_h=row_height)
+
+
 class ListPage(QWidget):
-    def __init__(self, status: AnimeStatus, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        status: AnimeStatus,
+        parent: QWidget | None = None,
+        *,
+        object_name: str | None = None,
+    ) -> None:
         super().__init__(parent)
         if not isinstance(status, AnimeStatus):
             raise ValueError("status must be an AnimeStatus enum value")
@@ -86,7 +128,15 @@ class ListPage(QWidget):
         self._selection_mode = False
         self._selected_ids: set[int] = set()
         self._filter_visible = True
-        self.setObjectName(f"listInterface_{status.value}")
+        # Fingerprint of the last fully-rendered data set. Used to skip the
+        # expensive table rebuild when only selection state changed.
+        self._rendered_data_key: tuple[int, ...] = ()
+        self._rendered_selection: dict[int, bool] = {}
+        self.setObjectName(object_name or f"listInterface_{status.value}")
+
+        theme = AppConfig.theme()
+        icon_sz = theme.get("ui", "tool_button_icon_size", default=20)
+        self._icon_sz = icon_sz
 
         headerRow = QHBoxLayout()
         self.titleLabel = TitleLabel(status.label, self)
@@ -97,20 +147,26 @@ class ListPage(QWidget):
 
         self.searchEdit = SearchLineEdit(self)
         self.searchEdit.setPlaceholderText("Search in library...")
-        self.searchEdit.setFixedWidth(260)
+        self.searchEdit.setFixedWidth(
+            theme.get("ui", "pages", "list", "search_width", default=260)
+        )
         self.searchEdit.setClearButtonEnabled(True)
         self.searchEdit.textChanged.connect(self._apply_filters)
 
         self.typeCombo = ComboBox(self)
         self.typeCombo.setPlaceholderText("Type")
         self.typeCombo.addItem("All Types", userData="")
-        self.typeCombo.setMinimumWidth(110)
+        self.typeCombo.setMinimumWidth(
+            theme.get("ui", "pages", "list", "filter", "type_min_width", default=110)
+        )
         self.typeCombo.currentIndexChanged.connect(self._apply_filters)
 
         self.genreCombo = ComboBox(self)
         self.genreCombo.setPlaceholderText("Genre")
         self.genreCombo.addItem("All Genres", userData="")
-        self.genreCombo.setMinimumWidth(120)
+        self.genreCombo.setMinimumWidth(
+            theme.get("ui", "pages", "list", "filter", "genre_min_width", default=120)
+        )
         self.genreCombo.currentIndexChanged.connect(self._apply_filters)
 
         self.statusFilterCombo = ComboBox(self)
@@ -118,7 +174,9 @@ class ListPage(QWidget):
         self.statusFilterCombo.addItem("Any Status", userData="")
         for s in ["Airing", "Finished Airing", "Currently Airing", "Not yet aired"]:
             self.statusFilterCombo.addItem(s, userData=s)
-        self.statusFilterCombo.setMinimumWidth(120)
+        self.statusFilterCombo.setMinimumWidth(
+            theme.get("ui", "pages", "list", "filter", "status_min_width", default=120)
+        )
         self.statusFilterCombo.currentIndexChanged.connect(self._apply_filters)
 
         self.scoreCombo = ComboBox(self)
@@ -126,116 +184,133 @@ class ListPage(QWidget):
         self.scoreCombo.addItem("Any Score", userData="")
         for s in [9, 8, 7, 6, 5]:
             self.scoreCombo.addItem(f"{s}+", userData=str(s))
-        self.scoreCombo.setMinimumWidth(110)
+        self.scoreCombo.setMinimumWidth(
+            theme.get("ui", "pages", "list", "filter", "score_min_width", default=110)
+        )
         self.scoreCombo.currentIndexChanged.connect(self._apply_filters)
 
-        self.resetBtn = TransparentToolButton(FIF.CANCEL, self)
+        self.resetBtn = TransparentToolButton(
+            AppConfig.themed_icon("ArrowReset.svg"), self
+        )
         self.resetBtn.setToolTip("Reset filters")
         self.resetBtn.installEventFilter(ToolTipFilter(self.resetBtn, 300))
+        self.resetBtn.setIconSize(QSize(icon_sz, icon_sz))
         self.resetBtn.clicked.connect(self._reset_filters)
 
-        self.toggleFilterBtn = TransparentToolButton(FIF.FILTER, self)
+        self.toggleFilterBtn = TransparentToolButton(
+            AppConfig.themed_icon("Filter.svg"), self
+        )
         self.toggleFilterBtn.setToolTip("Toggle filters")
         self.toggleFilterBtn.installEventFilter(
             ToolTipFilter(self.toggleFilterBtn, 300)
         )
+        self.toggleFilterBtn.setIconSize(QSize(icon_sz, icon_sz))
         self.toggleFilterBtn.clicked.connect(self._toggle_filters)
 
-        self.selectBtn = TransparentToolButton(FIF.CHECKBOX, self)
-        self.selectBtn.setToolTip("Select anime")
+        self.selectBtn = TransparentToolButton(self)
+        self.selectBtn.setCheckable(True)
+        self.selectBtn.setIcon(AppConfig.themed_icon("Multiselect.svg"))
+        self.selectBtn.setToolTip("Toggle selection mode")
+        self.selectBtn.setProperty("role", "selectBtn")
         self.selectBtn.installEventFilter(ToolTipFilter(self.selectBtn, 300))
-        self.selectBtn.clicked.connect(self._toggle_selection_mode)
+        self.selectBtn.setIconSize(QSize(icon_sz, icon_sz))
+        self.selectBtn.toggled.connect(self._on_select_toggled)
 
-        filterRow = QHBoxLayout()
-        filterRow.setSpacing(8)
-        filterRow.addWidget(self.searchEdit)
-        filterRow.addSpacing(4)
+        searchRow = QHBoxLayout()
+        searchRow.setSpacing(
+            theme.get("ui", "pages", "list", "filter_spacing", default=8)
+        )
+        searchRow.addWidget(self.searchEdit)
+        searchRow.addStretch(1)
+        searchRow.addWidget(self.toggleFilterBtn)
+        searchRow.addWidget(self.selectBtn)
+
+        self.toggleSelectAllBtn = TransparentToolButton(self)
+        self.toggleSelectAllBtn.setCheckable(True)
+        self.toggleSelectAllBtn.setIcon(AppConfig.themed_icon("SelectAllOff.svg"))
+        self.toggleSelectAllBtn.setToolTip("Select / Deselect all")
+        self.toggleSelectAllBtn.setProperty("role", "selectAllBtn")
+        self.toggleSelectAllBtn.installEventFilter(
+            ToolTipFilter(self.toggleSelectAllBtn, 300)
+        )
+        self.toggleSelectAllBtn.setIconSize(QSize(icon_sz, icon_sz))
+        self.toggleSelectAllBtn.toggled.connect(self._on_toggle_select_all)
+        self.toggleSelectAllBtn.setVisible(False)
+
+        self.deleteSelectedBtn = TransparentToolButton(
+            AppConfig.themed_icon("Delete.svg"), self
+        )
+        self.deleteSelectedBtn.setToolTip("Delete selected")
+        self.deleteSelectedBtn.setProperty("role", "deleteSelectedBtn")
+        self.deleteSelectedBtn.installEventFilter(
+            ToolTipFilter(self.deleteSelectedBtn, 300)
+        )
+        self.deleteSelectedBtn.setIconSize(QSize(icon_sz, icon_sz))
+        self.deleteSelectedBtn.clicked.connect(self._delete_selected)
+        self.deleteSelectedBtn.setVisible(False)
+
+        selectionSeparator = QFrame(self)
+        selectionSeparator.setFrameShape(QFrame.Shape.VLine)
+        selectionSeparator.setVisible(False)
+        self.selectionSeparator = selectionSeparator
+
+        filterRow = FlowLayout(needAni=False)
+        filterRow.setSpacing(
+            theme.get("ui", "pages", "list", "filter_spacing", default=8)
+        )
         filterRow.addWidget(self.typeCombo)
         filterRow.addWidget(self.genreCombo)
         filterRow.addWidget(self.statusFilterCombo)
         filterRow.addWidget(self.scoreCombo)
         filterRow.addWidget(self.resetBtn)
-        filterRow.addStretch(1)
-        filterRow.addWidget(self.toggleFilterBtn)
-        filterRow.addWidget(self.selectBtn)
 
-        self.selectionToolbar = QWidget(self)
-        self.selectionToolbar.setVisible(False)
-        st_layout = QHBoxLayout(self.selectionToolbar)
-        st_layout.setContentsMargins(0, 0, 0, 0)
-        st_layout.setSpacing(8)
-
-        self.cancelSelectBtn = TransparentToolButton(FIF.CANCEL, self.selectionToolbar)
-        self.cancelSelectBtn.setToolTip("Exit selection mode")
-        self.cancelSelectBtn.installEventFilter(
-            ToolTipFilter(self.cancelSelectBtn, 300)
-        )
-        self.cancelSelectBtn.clicked.connect(self._toggle_selection_mode)
-        st_layout.addWidget(self.cancelSelectBtn)
-        st_layout.addSpacing(8)
-
-        self.selectAllBtn = QPushButton("Select All", self.selectionToolbar)
-        self.selectAllBtn.setSizePolicy(
-            QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed
-        )
-        self.selectAllBtn.clicked.connect(self._select_all)
-        st_layout.addWidget(self.selectAllBtn)
-
-        self.deselectAllBtn = QPushButton("Deselect All", self.selectionToolbar)
-        self.deselectAllBtn.setSizePolicy(
-            QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed
-        )
-        self.deselectAllBtn.clicked.connect(self._deselect_all)
-        st_layout.addWidget(self.deselectAllBtn)
-
-        st_layout.addStretch(1)
-
-        self.deleteSelectedBtn = QPushButton("Delete Selected", self.selectionToolbar)
-        self.deleteSelectedBtn.setSizePolicy(
-            QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed
-        )
-        self.deleteSelectedBtn.clicked.connect(self._delete_selected)
-        st_layout.addWidget(self.deleteSelectedBtn)
+        filterWrapper = QHBoxLayout()
+        filterWrapper.addLayout(filterRow, 1)
+        filterWrapper.addStretch()
+        filterWrapper.addWidget(selectionSeparator)
+        filterWrapper.addWidget(self.toggleSelectAllBtn)
+        filterWrapper.addWidget(self.deleteSelectedBtn)
 
         self.table = TableWidget(self)
         self.table.setBorderVisible(True)
-        self.table.setBorderRadius(8)
+        self.table.setBorderRadius(
+            theme.get("ui", "pages", "list", "table_radius", default=8)
+        )
         self.table.setWordWrap(False)
         self.table.setRowCount(0)
         self.table.setColumnCount(8)
         self.table.setHorizontalHeaderLabels(
-            ["", "Title", "Type", "Score", "Airing", "Progress", "", ""]
+            ["", "", "Title", "Type", "Score", "Airing", "Progress", ""]
         )
-        cw = [32, 0, 260, 80, 70, 120, 100, 50]
-        title_col_w = 50 + 20
-        self.table.setColumnWidth(0, cw[0])
-        self.table.setColumnWidth(1, title_col_w)
-        self.table.setColumnWidth(2, cw[2])
-        self.table.setColumnWidth(3, cw[3])
-        self.table.setColumnWidth(4, cw[4])
-        self.table.setColumnWidth(5, cw[5])
-        self.table.setColumnWidth(6, cw[6])
-        self.table.setColumnWidth(7, cw[7])
+        self._cw = [48, 70, 0, 90, 80, 150, 100, 48]
+        self.table.setColumnWidth(0, self._cw[0])
+        self.table.setColumnWidth(1, self._cw[1])
+        self.table.setColumnWidth(2, 260)
+        self.table.setColumnWidth(3, self._cw[3])
+        self.table.setColumnWidth(4, self._cw[4])
+        self.table.setColumnWidth(5, self._cw[5])
+        self.table.setColumnWidth(6, self._cw[6])
+        self.table.setColumnWidth(7, self._cw[7])
         self.table.setEditTriggers(TableWidget.EditTrigger.NoEditTriggers)
         self.table.setSelectionMode(TableWidget.SelectionMode.NoSelection)
         self.table.setFocusPolicy(Qt.FocusPolicy.NoFocus)
 
         hdr = self.table.horizontalHeader()
         if hdr is not None:
-            hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
-            hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.Fixed)
-            hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
-            for col, width in [
-                (3, cw[3]),
-                (4, cw[4]),
-                (5, cw[5]),
-                (6, cw[6]),
-                (7, cw[7]),
-            ]:
+            for col in (0, 1, 3, 4, 5, 6, 7):
                 hdr.setSectionResizeMode(col, QHeaderView.ResizeMode.Fixed)
+            hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
             hdr.setDefaultAlignment(
                 Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
             )
+
+        self._row_height = theme.get(
+            "ui", "pages", "list", "default_row_height", default=82
+        )
+        v_header = self.table.verticalHeader()
+        if v_header is not None:
+            v_header.setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
+            v_header.setDefaultSectionSize(self._row_height)
 
         self.table.cellClicked.connect(self._on_cell_clicked)
         self.table.installEventFilter(self)
@@ -245,11 +320,16 @@ class ListPage(QWidget):
         self.emptyLabel.hide()
 
         v = QVBoxLayout(self)
-        v.setContentsMargins(36, 28, 36, 28)
-        v.setSpacing(12)
+        v.setContentsMargins(
+            theme.get("ui", "pages", "list", "page_padding", "l", default=36),
+            theme.get("ui", "pages", "list", "page_padding", "t", default=28),
+            theme.get("ui", "pages", "list", "page_padding", "r", default=36),
+            theme.get("ui", "pages", "list", "page_padding", "b", default=28),
+        )
+        v.setSpacing(theme.get("ui", "pages", "list", "page_spacing", default=12))
         v.addLayout(headerRow)
-        v.addLayout(filterRow)
-        v.addWidget(self.selectionToolbar)
+        v.addLayout(searchRow)
+        v.addLayout(filterWrapper)
         v.addWidget(self.table, 1)
 
         signalBus.libraryChanged.connect(self.refresh)
@@ -260,10 +340,8 @@ class ListPage(QWidget):
         self.refresh()
 
     def refresh(self) -> None:
-        self._selected_ids.clear()
-        if self._selection_mode:
-            self._exit_selection_mode()
         self._all_items = get_library().in_status(self._status)
+        self._selected_ids &= {a.mal_id for a in self._all_items}
         self._populate_filter_options()
         self._apply_filters()
 
@@ -353,36 +431,37 @@ class ListPage(QWidget):
         ):
             w.setVisible(self._filter_visible)
 
-    def _toggle_selection_mode(self) -> None:
-        if self._selection_mode:
-            self._exit_selection_mode()
+    def _on_select_toggled(self, checked: bool) -> None:
+        self._selection_mode = checked
+        if checked:
+            self.toggleSelectAllBtn.blockSignals(True)
+            self.toggleSelectAllBtn.setChecked(False)
+            self.toggleSelectAllBtn.setIcon(AppConfig.themed_icon("SelectAllOff.svg"))
+            self.toggleSelectAllBtn.blockSignals(False)
+            self._update_delete_button()
         else:
-            self._enter_selection_mode()
+            self._selected_ids.clear()
+        self.selectionSeparator.setVisible(checked)
+        self.toggleSelectAllBtn.setVisible(checked)
+        self.deleteSelectedBtn.setVisible(checked)
+        self._populate_table(self._table_items)
+
+    def _on_toggle_select_all(self, checked: bool) -> None:
+        self.toggleSelectAllBtn.setIcon(
+            AppConfig.themed_icon("SelectAllOn.svg" if checked else "SelectAllOff.svg")
+        )
+        if checked:
+            self._selected_ids = {a.mal_id for a in self._table_items}
+        else:
+            self._selected_ids.clear()
+        self._update_delete_button()
+        self._populate_table(self._table_items)
 
     def _enter_selection_mode(self) -> None:
-        self._selection_mode = True
-        self.selectBtn.setIcon(FIF.CANCEL.icon())
-        self.selectionToolbar.setVisible(True)
-        self.table.setColumnWidth(0, 32)
-        self._update_delete_button()
-        self._populate_table(self._table_items)
+        self.selectBtn.setChecked(True)
 
     def _exit_selection_mode(self) -> None:
-        self._selection_mode = False
-        self._selected_ids.clear()
-        self.selectBtn.setIcon(FIF.CHECKBOX.icon())
-        self.selectionToolbar.setVisible(False)
-        self._populate_table(self._table_items)
-
-    def _select_all(self) -> None:
-        self._selected_ids = {a.mal_id for a in self._table_items}
-        self._update_delete_button()
-        self._populate_table(self._table_items)
-
-    def _deselect_all(self) -> None:
-        self._selected_ids.clear()
-        self._update_delete_button()
-        self._populate_table(self._table_items)
+        self.selectBtn.setChecked(False)
 
     def _update_delete_button(self) -> None:
         self.deleteSelectedBtn.setEnabled(len(self._selected_ids) > 0)
@@ -403,11 +482,11 @@ class ListPage(QWidget):
         lib = get_library()
         for mal_id in list(self._selected_ids):
             anime = lib.get(mal_id)
-            lib.remove(mal_id)
             if anime is not None:
-                signalBus.libraryRemoved.emit(anime)
+                remove_from_library(anime)
+            else:
+                lib.remove(mal_id)
         self._selected_ids.clear()
-        signalBus.libraryChanged.emit()
 
     def eventFilter(self, a0, a1) -> bool:
         if a0 is self.table and a1 is not None and a1.type() == QEvent.Type.Resize:
@@ -420,66 +499,179 @@ class ListPage(QWidget):
         return super().eventFilter(a0, a1)
 
     def _populate_table(self, items: list[Anime]) -> None:
+        data_key = tuple(a.mal_id for a in items)
+        # If row order/contents haven't changed, only sync the checkbox
+        # column instead of rebuilding every cell widget.
+        if (
+            len(data_key) == len(self._rendered_data_key)
+            and data_key == self._rendered_data_key
+        ):
+            self.table.setColumnHidden(0, not self._selection_mode)
+            self._refresh_selection(items)
+            return
         self.table.setRowCount(len(items))
+        theme = AppConfig.theme()
 
         for row, anime in enumerate(items):
             is_selected = anime.mal_id in self._selected_ids
 
-            cb_label = QLabel(_SELECTED if is_selected else _UNSELECTED)
+            cb_icon = IconWidget(
+                AppConfig.themed_icon(
+                    "CheckboxChecked.svg" if is_selected else "CheckboxUnchecked.svg"
+                ),
+                self,
+            )
+            cb_icon.setFixedSize(20, 20)
             self.table.setCellWidget(
-                row, 0, _centered_widget(cb_label, margins=(0, 0, 0, 0))
+                row,
+                0,
+                _centered_widget(cb_icon, min_h=self._row_height),
             )
 
             thumb_host = QWidget()
+            thumb_host.setSizePolicy(
+                QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding
+            )
+            thumb_host.setMinimumHeight(self._row_height)
             thumb_layout = QHBoxLayout(thumb_host)
-            thumb_layout.setContentsMargins(6, 4, 6, 4)
+            thumb_layout.setContentsMargins(
+                theme.get(
+                    "ui", "pages", "list", "cell", "thumb_padding", "l", default=6
+                ),
+                theme.get(
+                    "ui", "pages", "list", "cell", "thumb_padding", "t", default=4
+                ),
+                theme.get(
+                    "ui", "pages", "list", "cell", "thumb_padding", "r", default=6
+                ),
+                theme.get(
+                    "ui", "pages", "list", "cell", "thumb_padding", "b", default=4
+                ),
+            )
             thumb_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
             thumb_layout.addWidget(_ThumbLabel(anime.image_url))
             self.table.setCellWidget(row, 1, thumb_host)
-            self.table.setRowHeight(row, 82)
 
             title_widget = QWidget()
+            title_widget.setSizePolicy(
+                QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding
+            )
+            title_widget.setMinimumHeight(self._row_height)
             title_layout = QVBoxLayout(title_widget)
-            title_layout.setContentsMargins(12, 6, 12, 6)
-            title_layout.setSpacing(2)
+            title_layout.setContentsMargins(
+                theme.get(
+                    "ui", "pages", "list", "cell", "title_padding", "l", default=12
+                ),
+                theme.get(
+                    "ui", "pages", "list", "cell", "title_padding", "t", default=6
+                ),
+                theme.get(
+                    "ui", "pages", "list", "cell", "title_padding", "r", default=12
+                ),
+                theme.get(
+                    "ui", "pages", "list", "cell", "title_padding", "b", default=6
+                ),
+            )
+            title_layout.setSpacing(
+                theme.get("ui", "pages", "list", "cell", "title_spacing", default=2)
+            )
+            title_layout.addStretch(1)
 
             title_label = StrongBodyLabel(anime.title or "Unknown")
             title_label.setWordWrap(False)
-            title_layout.addWidget(title_label)
+            title_label.setAlignment(
+                Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter
+            )
+            title_layout.addWidget(title_label, 0, Qt.AlignmentFlag.AlignHCenter)
+            title_layout.setAlignment(title_label, Qt.AlignmentFlag.AlignHCenter)
 
             if anime.favorite:
                 fav_label = StrongBodyLabel("\u2665 Favorite")
-                title_layout.addWidget(fav_label)
+                fav_label.setAlignment(
+                    Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter
+                )
+                title_layout.addWidget(fav_label, 0, Qt.AlignmentFlag.AlignHCenter)
+                title_layout.setAlignment(fav_label, Qt.AlignmentFlag.AlignHCenter)
+
+            title_layout.addStretch(1)
 
             self.table.setCellWidget(row, 2, title_widget)
 
-            type_label = StrongBodyLabel(anime.anime_type or "\u2014")
-            self.table.setCellWidget(row, 3, _centered_widget(type_label))
-
-            score_label = StrongBodyLabel(
-                f"\u2605 {anime.score:.2f}" if anime.score else "\u2014"
+            self.table.setCellWidget(
+                row, 3, _badge_cell(anime.anime_type, "type", self._row_height)
             )
-            self.table.setCellWidget(row, 4, _centered_widget(score_label))
-
-            airing_label = StrongBodyLabel(anime.status or "\u2014")
-            self.table.setCellWidget(row, 5, _centered_widget(airing_label))
+            self.table.setItem(
+                row,
+                4,
+                _CenteredItem(f"\u2605 {anime.score:.2f}" if anime.score else "\u2014"),
+            )
+            self.table.setCellWidget(
+                row,
+                5,
+                _badge_cell(
+                    short_airing_label(anime.status), "status", self._row_height
+                ),
+            )
 
             prog_text = f"{anime.progress}"
             if anime.episodes:
-                prog_text += f" / {anime.episodes}"
-            progress_label = StrongBodyLabel(prog_text)
-            self.table.setCellWidget(row, 6, _centered_widget(progress_label))
+                badge_text = f"{anime.progress} / {anime.episodes} eps"
+                self.table.setCellWidget(
+                    row, 6, _badge_cell(badge_text, "episodes", self._row_height)
+                )
+            else:
+                self.table.setItem(row, 6, _CenteredItem(prog_text))
 
-            menu_btn = TransparentToolButton(FIF.MORE, self)
-            menu_btn.setFixedSize(32, 32)
+            menu_btn = TransparentToolButton(
+                AppConfig.themed_icon("MoreVertical.svg"), self
+            )
+            menu_btn_size = theme.get(
+                "ui", "pages", "list", "cell", "menu_btn_size", default=32
+            )
+            menu_btn.setFixedSize(menu_btn_size, menu_btn_size)
+            menu_btn.setIconSize(QSize(self._icon_sz, self._icon_sz))
+            menu_btn.setProperty("role", "rowMenu")
             menu_btn.clicked.connect(
                 lambda *_, a=anime, b=menu_btn: self._show_row_menu(a, b)
             )
             self.table.setCellWidget(
-                row, 7, _centered_widget(menu_btn, margins=(0, 0, 0, 0))
+                row,
+                7,
+                _centered_widget(
+                    menu_btn, margins=(0, 0, 0, 0), min_h=self._row_height
+                ),
             )
 
         self.table.setColumnHidden(0, not self._selection_mode)
+        for row in range(self.table.rowCount()):
+            self.table.setRowHeight(row, self._row_height)
+
+        # Cache fingerprints so future selection toggles can skip the
+        # expensive cell-widget rebuild above.
+        self._rendered_data_key = data_key
+        self._rendered_selection = {
+            a.mal_id: (a.mal_id in self._selected_ids) for a in items
+        }
+
+    def _refresh_selection(self, items: list[Anime]) -> None:
+        """Update only the checkbox column for rows whose selection flipped."""
+        for row, anime in enumerate(items):
+            is_selected = anime.mal_id in self._selected_ids
+            if self._rendered_selection.get(anime.mal_id) == is_selected:
+                continue
+            self._rendered_selection[anime.mal_id] = is_selected
+            cb_icon = IconWidget(
+                AppConfig.themed_icon(
+                    "CheckboxChecked.svg" if is_selected else "CheckboxUnchecked.svg"
+                ),
+                self,
+            )
+            cb_icon.setFixedSize(20, 20)
+            self.table.setCellWidget(
+                row,
+                0,
+                _centered_widget(cb_icon, min_h=self._row_height),
+            )
 
     def _on_cell_clicked(self, row: int, col: int) -> None:
         if not (0 <= row < len(self._table_items)):
@@ -500,32 +692,41 @@ class ListPage(QWidget):
         if self._selection_mode:
             menu.addAction(
                 Action(
-                    FIF.CHECKBOX,
+                    AppConfig.themed_icon("CheckboxChecked.svg")
+                    if anime.mal_id in self._selected_ids
+                    else AppConfig.themed_icon("CheckboxUnchecked.svg"),
                     "Deselect" if anime.mal_id in self._selected_ids else "Select",
                     triggered=lambda: self._toggle_row_selection(anime),
                 )
             )
             menu.addSeparator()
-        status_menu = RoundMenu("Change status", self)
-        for s in AnimeStatus:
-            status_menu.addAction(
+        else:
+            menu.addAction(
                 Action(
-                    s.label,
-                    triggered=lambda checked, st=s: self._change_status(anime, st),
+                    AppConfig.themed_icon("CheckboxUnchecked.svg"),
+                    "Select",
+                    triggered=lambda: self._begin_selection_with(anime),
                 )
             )
+            menu.addSeparator()
+        status_menu = RoundMenu("Change status", self)
+        cur_status = current_status(anime)
+        for s in AnimeStatus:
+            act = Action(s.label, triggered=lambda checked, st=s: set_status(anime, st))
+            act.setCheckable(True)
+            act.setChecked(cur_status == s)
+            status_menu.addAction(act)
         menu.addMenu(status_menu)
         menu.addSeparator()
-        menu.addAction(
-            Action(
-                "Remove from library",
-                triggered=lambda: self._remove_from_library(anime),
-            )
+        remove_act = Action(
+            "Remove from library", triggered=lambda: remove_from_library(anime)
         )
+        remove_act.setEnabled(get_library().get(anime.mal_id) is not None)
+        menu.addAction(remove_act)
         menu.addAction(
             Action(
                 "Unfavorited" if anime.favorite else "Favorite",
-                triggered=lambda: self._toggle_favorite(anime),
+                triggered=lambda: set_favorite(anime, not anime.favorite),
             )
         )
         if anime.url:
@@ -538,6 +739,13 @@ class ListPage(QWidget):
             )
         menu.exec(btn.mapToGlobal(btn.rect().center()))
 
+    def _begin_selection_with(self, anime: Anime) -> None:
+        if not self._selection_mode:
+            self._enter_selection_mode()
+        self._selected_ids.add(anime.mal_id)
+        self._update_delete_button()
+        self._populate_table(self._table_items)
+
     def _toggle_row_selection(self, anime: Anime) -> None:
         if anime.mal_id in self._selected_ids:
             self._selected_ids.discard(anime.mal_id)
@@ -545,27 +753,3 @@ class ListPage(QWidget):
             self._selected_ids.add(anime.mal_id)
         self._update_delete_button()
         self._populate_table(self._table_items)
-
-    def _change_status(self, anime: Anime, new_status: AnimeStatus) -> None:
-        lib = get_library()
-        existing = lib.get(anime.mal_id)
-        lib.add(anime, new_status)
-        if existing:
-            signalBus.libraryStatusChanged.emit(anime, new_status.value)
-        else:
-            signalBus.libraryAdded.emit(anime)
-        signalBus.libraryChanged.emit()
-
-    def _remove_from_library(self, anime: Anime) -> None:
-        get_library().remove(anime.mal_id)
-        signalBus.libraryRemoved.emit(anime)
-        signalBus.libraryChanged.emit()
-
-    def _toggle_favorite(self, anime: Anime) -> None:
-        lib = get_library()
-        existing = lib.get(anime.mal_id)
-        if existing:
-            new_val = not existing.favorite
-            lib.set_favorite(anime.mal_id, new_val)
-            signalBus.libraryFavoriteToggled.emit(anime, new_val)
-            signalBus.libraryChanged.emit()

@@ -139,6 +139,11 @@ def main() -> int:
     window.show()
     print("[ok] MainWindow shown", flush=True)
 
+    # --- Clean shutdown path does not crash ---
+    # _shutdown should stop background workers, abort image requests, and
+    # close the API HTTP client. Calling it twice should be a no-op.
+    window._shutdown()  # noqa: SLF001
+
     QTimer.singleShot(50, app.quit)
     return app.exec()
 

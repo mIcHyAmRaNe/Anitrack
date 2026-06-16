@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 from loguru import logger
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import QSize, Qt
 from PyQt6.QtGui import QPixmap, QWheelEvent
-from PyQt6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
 from qfluentwidgets import (
     BodyLabel,
     CaptionLabel,
     HyperlinkLabel,
+    ImageLabel,
     IndeterminateProgressRing,
     ScrollArea,
     SingleDirectionScrollArea,
@@ -17,12 +18,17 @@ from qfluentwidgets import (
     ToolTipFilter,
     TransparentToolButton,
 )
-from qfluentwidgets import FluentIcon as FIF
 
 from ...config.app_config import AppConfig
-from ...models.anime import STATUS_FLUENT_ICONS, Anime, AnimeStatus
+from ...models.anime import STATUS_ICONS, Anime, AnimeStatus
 from ...models.library import get_library
 from ...services.image_cache import image_loader, placeholder_pixmap, rounded_pixmap
+from ..actions import (
+    make_pill_badge,
+    remove_from_library,
+    set_status,
+    short_airing_label,
+)
 from ..signal_bus import signalBus
 from ..widgets.character_card import CharacterCard
 from ..widgets.recommendation_card import RecommendationCard
@@ -38,20 +44,31 @@ def build_horizontal_section(
     section.setVisible(False)
     layout = QVBoxLayout(section)
     layout.setContentsMargins(0, 0, 0, 0)
-    layout.setSpacing(8)
+    section_spacing = AppConfig.theme().get(
+        "ui", "pages", "detail", "section_spacing", default=8
+    )
+    layout.setSpacing(section_spacing)
 
     title_label = StrongBodyLabel(title)
     title_label.setObjectName(f"sectionTitle_{title}")
+    title_label.setProperty("role", "sectionTitle")
     layout.addWidget(title_label)
 
     scroll = SingleDirectionScrollArea(orient=Qt.Orientation.Horizontal)
-    scroll.setFixedHeight(card_height + 8)
+    extra = AppConfig.theme().get(
+        "ui", "pages", "detail", "horizontal_scroll_extra_height", default=8
+    )
+    scroll.setFixedHeight(card_height + extra)
     scroll.enableTransparentBackground()
 
     host = QWidget()
     host_layout = QHBoxLayout(host)
     host_layout.setContentsMargins(0, 0, 0, 0)
-    host_layout.setSpacing(4)
+    host_layout.setSpacing(
+        AppConfig.theme().get(
+            "ui", "pages", "detail", "horizontal_host_spacing", default=4
+        )
+    )
     host_layout.setAlignment(Qt.AlignmentFlag.AlignLeft)
     scroll.setWidget(host)
     layout.addWidget(scroll)
@@ -83,17 +100,31 @@ class DetailPage(QWidget):
         self._current_mal_id: int = 0
         self._section_titles: list[StrongBodyLabel] = []
 
+        theme = AppConfig.theme()
+
         self.vBoxLayout = QVBoxLayout(self)
         self.vBoxLayout.setContentsMargins(0, 0, 0, 0)
         self.vBoxLayout.setSpacing(0)
 
         self._header_widget = QWidget(self)
-        self._header_widget.setFixedHeight(56)
+        self._header_widget.setObjectName("detailHeader")
+        self._header_widget.setFixedHeight(
+            theme.get("ui", "pages", "detail", "header_height", default=56)
+        )
         headerLayout = QHBoxLayout(self._header_widget)
-        headerLayout.setContentsMargins(28, 8, 28, 8)
+        headerLayout.setContentsMargins(
+            theme.get("ui", "pages", "detail", "header_padding", "l", default=28),
+            theme.get("ui", "pages", "detail", "header_padding", "t", default=8),
+            theme.get("ui", "pages", "detail", "header_padding", "r", default=28),
+            theme.get("ui", "pages", "detail", "header_padding", "b", default=8),
+        )
 
-        self.backBtn = TransparentToolButton(FIF.LEFT_ARROW, self)
+        _isz = theme.get("ui", "tool_button_icon_size", default=20)
+        self.backBtn = TransparentToolButton(
+            AppConfig.themed_icon("ArrowReset.svg"), self
+        )
         self.backBtn.setToolTip("Go Back")
+        self.backBtn.setIconSize(QSize(_isz, _isz))
         self.backBtn.clicked.connect(signalBus.goBack.emit)
 
         self.titleLabel = TitleLabel("Loading...", self)
@@ -110,42 +141,57 @@ class DetailPage(QWidget):
             Qt.ScrollBarPolicy.ScrollBarAlwaysOff
         )
         self.scrollArea.enableTransparentBackground()
-        self.scrollArea.setStyleSheet(
-            "QScrollArea{background:transparent;border:none;}"
-        )
-        viewport = self.scrollArea.viewport()
-        if viewport is not None:
-            viewport.setStyleSheet("background:transparent;")
 
         self.scrollWidget = QWidget()
         self.scrollLayout = QVBoxLayout(self.scrollWidget)
-        self.scrollLayout.setContentsMargins(28, 24, 28, 40)
-        self.scrollLayout.setSpacing(24)
+        self.scrollLayout.setContentsMargins(
+            theme.get("ui", "pages", "detail", "scroll_padding", "l", default=28),
+            theme.get("ui", "pages", "detail", "scroll_padding", "t", default=24),
+            theme.get("ui", "pages", "detail", "scroll_padding", "r", default=28),
+            theme.get("ui", "pages", "detail", "scroll_padding", "b", default=40),
+        )
+        self.scrollLayout.setSpacing(
+            theme.get("ui", "pages", "detail", "scroll_spacing", default=24)
+        )
 
         top_widget = QWidget()
         top_layout = QHBoxLayout(top_widget)
         top_layout.setContentsMargins(0, 0, 0, 0)
-        top_layout.setSpacing(32)
+        top_layout.setSpacing(
+            theme.get("ui", "pages", "detail", "top_row_spacing", default=32)
+        )
 
         left_panel = QVBoxLayout()
-        left_panel.setSpacing(16)
+        left_panel.setSpacing(
+            theme.get("ui", "pages", "detail", "left_panel_spacing", default=16)
+        )
         left_panel.setAlignment(Qt.AlignmentFlag.AlignTop)
 
-        self.coverLabel = QLabel()
-        self.coverLabel.setFixedSize(260, 370)
-        self.coverLabel.setPixmap(rounded_pixmap(placeholder_pixmap(260, 370), 10))
+        cover_w = theme.get("ui", "pages", "detail", "cover_size", "width", default=260)
+        cover_h = theme.get(
+            "ui", "pages", "detail", "cover_size", "height", default=370
+        )
+        cover_r = theme.get("ui", "pages", "detail", "cover_radius", default=10)
+        self.coverLabel = ImageLabel(self)
+        self.coverLabel.setFixedSize(cover_w, cover_h)
+        self.coverLabel.setPixmap(
+            rounded_pixmap(placeholder_pixmap(cover_w, cover_h), cover_r)
+        )
         self.coverLabel.setAlignment(Qt.AlignmentFlag.AlignCenter)
         left_panel.addWidget(self.coverLabel, 0, Qt.AlignmentFlag.AlignTop)
 
         self.statusButtonGroup = QHBoxLayout()
-        self.statusButtonGroup.setSpacing(8)
+        self.statusButtonGroup.setSpacing(
+            theme.get("ui", "pages", "detail", "status_button_spacing", default=8)
+        )
         self.statusButtonGroup.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
         self._status_btns: dict[AnimeStatus, ToggleToolButton] = {}
+        btn_size = theme.get("ui", "pages", "detail", "status_button_size", default=42)
         for status in AnimeStatus:
             btn = ToggleToolButton(self)
-            btn.setFixedSize(42, 42)
-            btn.setIcon(STATUS_FLUENT_ICONS[status.value].icon())
+            btn.setFixedSize(btn_size, btn_size)
+            btn.setIcon(STATUS_ICONS[status.value])
             btn.setToolTip(status.label)
             btn.installEventFilter(ToolTipFilter(btn, 300))
             btn.clicked.connect(lambda checked, s=status: self._on_status_clicked(s))
@@ -157,34 +203,44 @@ class DetailPage(QWidget):
         top_layout.addLayout(left_panel)
 
         right_panel = QVBoxLayout()
-        right_panel.setSpacing(12)
+        right_panel.setSpacing(
+            theme.get("ui", "pages", "detail", "right_panel_spacing", default=12)
+        )
 
         self.badgesRow = QHBoxLayout()
-        self.badgesRow.setSpacing(4)
+        self.badgesRow.setSpacing(
+            theme.get("ui", "pages", "detail", "badges_spacing", default=4)
+        )
         self.badgesRow.setAlignment(Qt.AlignmentFlag.AlignLeft)
 
-        self.typeBadge = QLabel()
-        self.epsBadge = QLabel()
-        self.statusBadge = QLabel()
-        self.yearBadge = QLabel()
-        for badge in (self.typeBadge, self.epsBadge, self.statusBadge, self.yearBadge):
-            badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            badge.hide()
+        self._badge_slots: list[tuple[BodyLabel, str]] = [
+            (make_pill_badge("", "type"), "type"),
+            (make_pill_badge("", "episodes"), "episodes"),
+            (make_pill_badge("", "status"), "status"),
+            (make_pill_badge("", "year"), "year"),
+        ]
+        for badge, _role in self._badge_slots:
             self.badgesRow.addWidget(badge)
         self.badgesRow.addStretch(1)
 
         self.scoreRankRow = QHBoxLayout()
-        self.scoreRankRow.setSpacing(16)
+        self.scoreRankRow.setSpacing(
+            theme.get("ui", "pages", "detail", "score_rank_spacing", default=16)
+        )
         self.scoreLabel = StrongBodyLabel("")
+        self.scoreLabel.setProperty("role", "scoreLabel")
         self.scoreLabel.hide()
         self.rankLabel = CaptionLabel("")
+        self.rankLabel.setProperty("role", "rankLabel")
         self.rankLabel.hide()
         self.scoreRankRow.addWidget(self.scoreLabel)
         self.scoreRankRow.addWidget(self.rankLabel)
         self.scoreRankRow.addStretch(1)
 
         self.genresRow = QHBoxLayout()
-        self.genresRow.setSpacing(4)
+        self.genresRow.setSpacing(
+            theme.get("ui", "pages", "detail", "genres_spacing", default=4)
+        )
         self.genresRow.setAlignment(Qt.AlignmentFlag.AlignLeft)
 
         self.synopsisLabel = BodyLabel("Loading details...")
@@ -194,7 +250,8 @@ class DetailPage(QWidget):
         )
 
         self.loadingSpinner = IndeterminateProgressRing(self)
-        self.loadingSpinner.setFixedSize(24, 24)
+        spinner_size = theme.get("ui", "pages", "detail", "spinner_size", default=24)
+        self.loadingSpinner.setFixedSize(spinner_size, spinner_size)
         self.loadingSpinner.hide()
 
         self.urlLabel = HyperlinkLabel("")
@@ -206,7 +263,12 @@ class DetailPage(QWidget):
         right_panel.addWidget(self.synopsisLabel)
 
         spinnerRow = QHBoxLayout()
-        spinnerRow.setContentsMargins(0, 2, 0, 0)
+        spinnerRow.setContentsMargins(
+            0,
+            theme.get("ui", "pages", "detail", "spinner_top_padding", default=2),
+            0,
+            0,
+        )
         spinnerRow.addWidget(self.loadingSpinner)
         spinnerRow.addStretch(1)
         right_panel.addLayout(spinnerRow)
@@ -235,7 +297,9 @@ class DetailPage(QWidget):
         (self.recSection, self.recHostLayout, _title, self._recScroll) = (
             build_horizontal_section("Recommendations", 195)
         )
-        self.recHostLayout.setSpacing(12)
+        self.recHostLayout.setSpacing(
+            theme.get("ui", "pages", "detail", "recommendation_spacing", default=12)
+        )
         self._section_titles.append(_title)
         self._install_inner_scroll_filter(self._recScroll)
         self.scrollLayout.addWidget(self.recSection)
@@ -244,9 +308,12 @@ class DetailPage(QWidget):
         self.trailerSection.setVisible(False)
         trailer_section_layout = QVBoxLayout(self.trailerSection)
         trailer_section_layout.setContentsMargins(0, 0, 0, 0)
-        trailer_section_layout.setSpacing(8)
+        trailer_section_layout.setSpacing(
+            theme.get("ui", "pages", "detail", "trailer_section_spacing", default=8)
+        )
 
         self._trailer_title = StrongBodyLabel("Trailer")
+        self._trailer_title.setProperty("role", "sectionTitle")
         trailer_section_layout.addWidget(self._trailer_title)
 
         self.trailerWidget = TrailerWidget({})
@@ -316,12 +383,22 @@ class DetailPage(QWidget):
             except ValueError:
                 pass
 
-        self._setup_badge(anime.anime_type, self.typeBadge)
-        self._setup_badge(
-            f"{anime.episodes} eps" if anime.episodes else "", self.epsBadge
+        self._apply_pill_badge(self._badge_for("type"), "type", anime.anime_type)
+        self._apply_pill_badge(
+            self._badge_for("episodes"),
+            "episodes",
+            f"{anime.episodes} eps" if anime.episodes else "",
         )
-        self._setup_badge(anime.status, self.statusBadge)
-        self._setup_badge(str(anime.year) if anime.year else "", self.yearBadge)
+        self._apply_pill_badge(
+            self._badge_for("status"),
+            "status",
+            short_airing_label(anime.status),
+        )
+        self._apply_pill_badge(
+            self._badge_for("year"),
+            "year",
+            str(anime.year) if anime.year else "",
+        )
 
         if anime.score:
             self.scoreLabel.setText(f"\u2605 {anime.score:.2f}")
@@ -333,15 +410,19 @@ class DetailPage(QWidget):
         self._start_fetch(anime.mal_id)
 
     def _stop_worker(self) -> None:
-        if self._worker is not None:
-            try:
-                self._worker.finished_ok.disconnect()
-            except TypeError:
-                pass
-            self._worker.quit()
-            self._worker.wait()
-            self._worker.deleteLater()
-            self._worker = None
+        if self._worker is None:
+            return
+        try:
+            self._worker.finished_ok.disconnect()
+        except TypeError:
+            pass
+        self._worker.requestInterruption()
+        self._worker.quit()
+        if not self._worker.wait(2000):
+            self._worker.terminate()
+            self._worker.wait(1000)
+        self._worker.deleteLater()
+        self._worker = None
 
     def _start_fetch(self, mal_id: int) -> None:
         self._current_mal_id = mal_id
@@ -368,28 +449,35 @@ class DetailPage(QWidget):
         btn = self._status_btns[status]
         is_checked = btn.isChecked()
         if not is_checked:
-            if self._library.get(self._anime_model.mal_id):
-                self._library.remove(self._anime_model.mal_id)
-                signalBus.libraryRemoved.emit(self._anime_model)
-        else:
-            was_tracked = self._library.get(self._anime_model.mal_id) is not None
-            for s, b in self._status_btns.items():
-                if s != status:
-                    b.blockSignals(True)
-                    b.setChecked(False)
-                    b.blockSignals(False)
-            self._library.add(self._anime_model, status)
-            signalBus.libraryStatusChanged.emit(
-                self._anime_model, status.value
-            ) if was_tracked else signalBus.libraryAdded.emit(self._anime_model)
-        signalBus.libraryChanged.emit()
+            remove_from_library(self._anime_model)
+            return
+        for s, sibling in self._status_btns.items():
+            if s != status:
+                sibling.blockSignals(True)
+                sibling.setChecked(False)
+                sibling.blockSignals(False)
+        set_status(self._anime_model, status)
 
-    def _setup_badge(self, text: str, badge: QLabel) -> None:
-        if text and text != "?":
-            badge.setText(text)
-            badge.show()
-        else:
+    def _apply_pill_badge(self, badge: BodyLabel, role: str, text: str) -> None:
+        if not text or text == "?":
+            badge.clear()
             badge.hide()
+            return
+        styled = make_pill_badge(str(text), role)
+        badge.setText(styled.text())
+        badge.setStyleSheet(styled.styleSheet())
+        badge.setProperty("role", styled.property("role"))
+        style = badge.style()
+        if style is not None:
+            style.unpolish(badge)
+            style.polish(badge)
+        badge.show()
+
+    def _badge_for(self, role: str) -> BodyLabel:
+        for badge, owner_role in self._badge_slots:
+            if owner_role == role:
+                return badge
+        raise KeyError(f"No badge slot registered for role {role!r}")
 
     def _update_genres(self, genres: list[str]) -> None:
         _clear_layout(self.genresRow)
@@ -423,12 +511,22 @@ class DetailPage(QWidget):
         if full_data:
             anime = Anime.from_jikan(full_data)
             self._anime_model = anime
-            self._setup_badge(anime.anime_type, self.typeBadge)
-            self._setup_badge(
-                f"{anime.episodes} eps" if anime.episodes else "", self.epsBadge
+            self._apply_pill_badge(self._badge_for("type"), "type", anime.anime_type)
+            self._apply_pill_badge(
+                self._badge_for("episodes"),
+                "episodes",
+                f"{anime.episodes} eps" if anime.episodes else "",
             )
-            self._setup_badge(anime.status, self.statusBadge)
-            self._setup_badge(str(anime.year) if anime.year else "", self.yearBadge)
+            self._apply_pill_badge(
+                self._badge_for("status"),
+                "status",
+                short_airing_label(anime.status),
+            )
+            self._apply_pill_badge(
+                self._badge_for("year"),
+                "year",
+                str(anime.year) if anime.year else "",
+            )
             if anime.score:
                 self.scoreLabel.setText(f"\u2605 {anime.score:.2f}")
                 self.scoreLabel.show()

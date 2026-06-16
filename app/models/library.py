@@ -1,21 +1,14 @@
-"""Persistent anime library: load, mutate, and save the user's tracked anime.
-
-The library is stored as a JSON file at a platform-specific path
-(`AppConfig.data_dir() / "library.json"`) with atomic writes.
-"""
-
-from __future__ import annotations
-
 import json
 import os
 import tempfile
+from collections.abc import Iterable
 from datetime import datetime
 from pathlib import Path
 
 from loguru import logger
 
 from ..config.app_config import AppConfig
-from .anime import Anime, AnimeStatus
+from .anime import Anime, AnimeStatus, validate_mal_id
 
 
 def _library_path() -> Path:
@@ -31,21 +24,10 @@ def _now_iso() -> str:
 
 
 def _parse_iso_timestamp(iso: str) -> float:
-    if not iso:
-        return 0.0
     try:
-        return datetime.fromisoformat(iso).timestamp()
+        return datetime.fromisoformat(iso).timestamp() if iso else 0.0
     except (ValueError, TypeError):
         return 0.0
-
-
-def _coerce_int(mal_id: object) -> int:
-    """Validate that an object is an int-coercible positive integer."""
-    if isinstance(mal_id, bool) or not isinstance(mal_id, int):
-        raise TypeError(f"mal_id must be an int, got {type(mal_id).__name__}")
-    if mal_id <= 0:
-        raise ValueError(f"mal_id must be positive, got {mal_id}")
-    return mal_id
 
 
 class Library:
@@ -56,7 +38,6 @@ class Library:
     def _load(self) -> None:
         path = _library_path()
         if not path.exists():
-            logger.debug("Library file not found at {}, starting empty", path)
             return
         try:
             raw = json.loads(path.read_text(encoding="utf-8"))
@@ -70,11 +51,9 @@ class Library:
         for entry in items:
             try:
                 anime = Anime.from_dict(entry)
-            except (KeyError, TypeError, ValueError) as e:
-                logger.debug("Skipping invalid library entry: {}", e)
+            except (KeyError, TypeError, ValueError):
                 continue
             self._items[anime.mal_id] = anime
-        logger.info("Loaded {} entries from {}", len(self._items), path)
 
     def save(self) -> None:
         path = _library_path()
@@ -91,13 +70,12 @@ class Library:
             if os.path.exists(tmp):
                 os.unlink(tmp)
             raise
-        logger.debug("Saved library ({} items) to {}", len(self._items), path)
 
     def all(self) -> list[Anime]:
         return self._sort(self._items.values())
 
     def get(self, mal_id: int) -> Anime | None:
-        return self._items.get(_coerce_int(mal_id))
+        return self._items.get(validate_mal_id(mal_id))
 
     def in_status(self, status: AnimeStatus) -> list[Anime]:
         if not isinstance(status, AnimeStatus):
@@ -128,18 +106,16 @@ class Library:
             loaded[anime.mal_id] = anime
         self._items = loaded
         self.save()
-        logger.info("Loaded {} entries from {}", len(loaded), path)
         return len(loaded)
 
     @staticmethod
-    def _sort(items) -> list[Anime]:
+    def _sort(items: Iterable[Anime]) -> list[Anime]:
         return sorted(
             items, key=lambda a: (not a.favorite, -_parse_iso_timestamp(a.added_at))
         )
 
     def _touch(self, mal_id: int, fields: dict[str, object]) -> Anime | None:
-        """Update named fields on a stored anime and persist."""
-        anime = self._items.get(_coerce_int(mal_id))
+        anime = self._items.get(validate_mal_id(mal_id))
         if anime is None:
             return None
         for field_name, value in fields.items():
@@ -167,32 +143,20 @@ class Library:
             anime.tracking_status = status.value
             anime.favorite = favorite
             self._items[anime.mal_id] = anime
-            logger.info(
-                "Added '{}' (mal_id={}) as {}", anime.title, anime.mal_id, status.value
-            )
         else:
             existing.tracking_status = status.value
             existing.favorite = existing.favorite or favorite
             existing.updated_at = _now_iso()
             anime = existing
-            logger.info(
-                "Updated '{}' (mal_id={}) to {}",
-                anime.title,
-                anime.mal_id,
-                status.value,
-            )
         self.save()
         return anime
 
     def remove(self, mal_id: int) -> bool:
-        mal_id = _coerce_int(mal_id)
+        mal_id = validate_mal_id(mal_id)
         if mal_id not in self._items:
-            logger.debug("remove() called for mal_id={} not in library", mal_id)
             return False
-        title = self._items[mal_id].title
         del self._items[mal_id]
         self.save()
-        logger.info("Removed '{}' (mal_id={})", title, mal_id)
         return True
 
     def set_status(self, mal_id: int, status: AnimeStatus) -> None:
@@ -200,46 +164,22 @@ class Library:
             raise TypeError(
                 f"status must be an AnimeStatus, got {type(status).__name__}"
             )
-        anime = self._touch(mal_id, {"tracking_status": status.value})
-        if anime is None:
-            logger.debug("set_status() called for mal_id={} not in library", mal_id)
-            return
-        logger.info(
-            "Set '{}' (mal_id={}) status to {}",
-            anime.title,
-            mal_id,
-            status.value,
-        )
+        self._touch(mal_id, {"tracking_status": status.value})
 
     def toggle_favorite(self, mal_id: int) -> bool:
-        mal_id = _coerce_int(mal_id)
+        mal_id = validate_mal_id(mal_id)
         anime = self._items.get(mal_id)
         if anime is None:
-            logger.debug(
-                "toggle_favorite() called for mal_id={} not in library", mal_id
-            )
             return False
         anime.favorite = not anime.favorite
         anime.updated_at = _now_iso()
         self.save()
-        logger.info(
-            "Toggled favorite for '{}' (mal_id={}) to {}",
-            anime.title,
-            mal_id,
-            anime.favorite,
-        )
         return anime.favorite
 
     def set_favorite(self, mal_id: int, value: bool) -> None:
         if not isinstance(value, bool):
             raise TypeError(f"value must be a bool, got {type(value).__name__}")
-        anime = self._touch(mal_id, {"favorite": value})
-        if anime is None:
-            logger.debug("set_favorite() called for mal_id={} not in library", mal_id)
-            return
-        logger.info(
-            "Set favorite for '{}' (mal_id={}) to {}", anime.title, mal_id, value
-        )
+        self._touch(mal_id, {"favorite": value})
 
     def update(self, anime: Anime) -> None:
         if not isinstance(anime, Anime):
@@ -247,12 +187,10 @@ class Library:
                 f"anime must be an Anime instance, got {type(anime).__name__}"
             )
         if anime.mal_id not in self._items:
-            logger.debug("update() called for mal_id={} not in library", anime.mal_id)
             return
         anime.updated_at = _now_iso()
         self._items[anime.mal_id] = anime
         self.save()
-        logger.info("Updated '{}' (mal_id={})", anime.title, anime.mal_id)
 
 
 _library: Library | None = None

@@ -1,6 +1,7 @@
-"""QThread workers that run API calls off the main thread."""
-
 from __future__ import annotations
+
+from collections.abc import Callable
+from typing import Any
 
 from loguru import logger
 from PyQt6.QtCore import QThread, pyqtSignal
@@ -14,16 +15,11 @@ from ..services.api_client import client as jikan_client
 def _emit_run_result(
     worker: QThread,
     op_label: str,
-    fn,
+    fn: Callable[[], Any],
     *,
-    on_success,
-    on_error,
+    on_success: Callable[[Any], None],
+    on_error: Callable[[str], None],
 ) -> None:
-    """Run ``fn`` in a worker thread, mapping errors and interruption to signals.
-
-    ``on_success(data)`` and ``on_error(message)`` are callbacks because the
-    SearchWorker and SuggestionsWorker signals carry slightly different payloads.
-    """
     try:
         data = fn()
     except JikanError as exc:
@@ -64,6 +60,9 @@ class SearchWorker(QThread):
         return self._query
 
     def run(self) -> None:
+        if self.isInterruptionRequested():
+            return
+
         def on_success(data):
             items = [Anime.from_jikan(d) for d in (data.get("data") or [])]
             logger.info("Search '{}' returned {} results", self._query, len(items))
@@ -89,6 +88,9 @@ class SuggestionsWorker(QThread):
         self._limit = limit
 
     def run(self) -> None:
+        if self.isInterruptionRequested():
+            return
+
         def on_success(data):
             items = [Anime.from_jikan(d) for d in data]
             logger.info("Fetched {} suggestions", len(items))
@@ -117,6 +119,8 @@ class FetchDetailWorker(QThread):
         return self._mal_id
 
     def run(self) -> None:
+        if self.isInterruptionRequested():
+            return
         from ..services.anime_service import fetch_detail
 
         result = fetch_detail(self._mal_id)

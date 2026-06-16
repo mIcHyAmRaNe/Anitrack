@@ -1,10 +1,9 @@
-"""Relations card opening MAL page on click."""
-
 from __future__ import annotations
 
 from PyQt6.QtCore import Qt, QUrl
 from PyQt6.QtGui import QDesktopServices, QMouseEvent
 
+from ...config.app_config import AppConfig
 from ...models.anime import Anime, jpg_url_from_jikan
 from .base_card import BaseCard
 
@@ -22,7 +21,15 @@ class RelationCard(BaseCard):
             title=title,
             image_url=jpg_url_from_jikan(entry),
         )
-        super().__init__(anime, content_h=195, card_w=130, parent=parent)
+        theme = AppConfig.theme()
+        super().__init__(
+            anime,
+            content_h=theme.get(
+                "ui", "cards", "relation", "size", "height", default=195
+            ),
+            card_w=theme.get("ui", "cards", "relation", "size", "width", default=130),
+            parent=parent,
+        )
         self._page_url = entry.get("url", "")
 
     def mouseReleaseEvent(self, e: QMouseEvent) -> None:

@@ -1,13 +1,13 @@
-"""Anime data model and validation helpers."""
-
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
 from enum import Enum
+from functools import partial
 from typing import Any
 
 from loguru import logger
-from qfluentwidgets import FluentIcon as FIF
+
+from ..config.app_config import AppConfig
 
 
 class AnimeStatus(str, Enum):
@@ -30,26 +30,16 @@ _STATUS_LABELS: dict[AnimeStatus, str] = {
     AnimeStatus.PLAN: "Plan to Watch",
 }
 
-STATUS_FLUENT_ICONS: dict[str, FIF] = {
-    AnimeStatus.WATCHING.value: FIF.VIEW,
-    AnimeStatus.COMPLETED.value: FIF.COMPLETED,
-    AnimeStatus.ON_HOLD.value: FIF.PAUSE,
-    AnimeStatus.DROPPED.value: FIF.DELETE,
-    AnimeStatus.PLAN.value: FIF.CALENDAR,
+STATUS_ICONS = {
+    AnimeStatus.WATCHING.value: AppConfig.themed_icon("MoviesAndTv.svg"),
+    AnimeStatus.COMPLETED.value: AppConfig.themed_icon("CalendarCheckmark.svg"),
+    AnimeStatus.ON_HOLD.value: AppConfig.themed_icon("Pause.svg"),
+    AnimeStatus.DROPPED.value: AppConfig.themed_icon("Delete.svg"),
+    AnimeStatus.PLAN.value: AppConfig.themed_icon("CalendarClock.svg"),
 }
 
 
-# ---------------------------------------------------------------------------
-# Validators / coercers
-# ---------------------------------------------------------------------------
-
-
 def validate_mal_id(mal_id: Any) -> int:
-    """Validate that a value is an int-coercible positive integer.
-
-    `bool` is rejected explicitly because in Python ``bool`` is a subclass of
-    ``int`` (i.e. ``True == 1``), which is almost never what callers want.
-    """
     if isinstance(mal_id, bool) or not isinstance(mal_id, int):
         raise TypeError(f"mal_id must be an int, got {type(mal_id).__name__}")
     if mal_id <= 0:
@@ -65,24 +55,16 @@ def _validate_title(title: Any) -> str:
     return title
 
 
-def _coerce_optional_int(value: Any) -> int | None:
+def _coerce_optional(value: Any, type_cast: type, default: Any = None) -> Any | None:
     if value is None:
         return None
     try:
-        result = int(value)
+        result = type_cast(value)
     except (ValueError, TypeError):
-        return None
-    return result if result >= 0 else None
-
-
-def _coerce_optional_float(value: Any) -> float | None:
-    if value is None:
-        return None
-    try:
-        result = float(value)
-    except (ValueError, TypeError):
-        return None
-    return result if result >= 0 else None
+        return default
+    if isinstance(result, (int, float)) and result < 0:
+        return default
+    return result
 
 
 def _coerce_str(value: Any) -> str:
@@ -92,16 +74,10 @@ def _coerce_str(value: Any) -> str:
 def _coerce_str_list(value: Any) -> list[str]:
     if not isinstance(value, (list, tuple)):
         return []
-    return [str(v) for v in value if v is not None and str(v).strip()]
-
-
-# ---------------------------------------------------------------------------
-# Jikan payload helpers
-# ---------------------------------------------------------------------------
+    return [s for v in value if v is not None and (s := str(v).strip())]
 
 
 def jpg_url_from_jikan(data: dict[str, Any]) -> str:
-    """Pick the best available JPG URL from a Jikan image container."""
     images = data.get("images") if isinstance(data, dict) else None
     jpg = (images or {}).get("jpg") if isinstance(images, dict) else {}
     if not isinstance(jpg, dict):
@@ -142,9 +118,13 @@ def _genres_from_jikan(data: dict[str, Any]) -> list[str]:
     ]
 
 
-# ---------------------------------------------------------------------------
-# Anime dataclass
-# ---------------------------------------------------------------------------
+_COMMON_FIELDS: dict[str, Any] = {
+    "url": _coerce_str,
+    "episodes": partial(_coerce_optional, type_cast=int),
+    "status": _coerce_str,
+    "score": partial(_coerce_optional, type_cast=float),
+    "synopsis": _coerce_str,
+}
 
 
 @dataclass
@@ -183,18 +163,15 @@ class Anime:
         if not title:
             logger.warning("Jikan entry mal_id={} has no usable title", mal_id)
             title = "Unknown"
+        kwargs = {f: c(data.get(f)) for f, c in _COMMON_FIELDS.items()}
         return cls(
             mal_id=validate_mal_id(mal_id),
             title=title,
             image_url=jpg_url_from_jikan(data),
-            url=_coerce_str(data.get("url")),
-            episodes=_coerce_optional_int(data.get("episodes")),
             anime_type=_coerce_str(data.get("type")),
-            status=_coerce_str(data.get("status")),
-            score=_coerce_optional_float(data.get("score")),
-            synopsis=_coerce_str(data.get("synopsis")),
             genres=_genres_from_jikan(data),
             year=_year_from_jikan(data),
+            **kwargs,
         )
 
     @classmethod
@@ -204,26 +181,23 @@ class Anime:
         for field_name in ("mal_id", "title"):
             if field_name not in data:
                 raise KeyError(f"Missing required field '{field_name}'")
+        kwargs = {f: c(data.get(f)) for f, c in _COMMON_FIELDS.items()}
         return cls(
             mal_id=validate_mal_id(data["mal_id"]),
             title=_validate_title(data["title"]),
             image_url=_coerce_str(data.get("image_url")),
-            url=_coerce_str(data.get("url")),
-            episodes=_coerce_optional_int(data.get("episodes")),
             anime_type=_coerce_str(data.get("anime_type")),
-            status=_coerce_str(data.get("status")),
-            score=_coerce_optional_float(data.get("score")),
-            synopsis=_coerce_str(data.get("synopsis")),
             genres=_coerce_str_list(data.get("genres")),
-            year=_coerce_optional_int(data.get("year")),
+            year=_coerce_optional(data.get("year"), int),
             tracking_status=_coerce_str(data.get("tracking_status"))
             or AnimeStatus.PLAN.value,
             favorite=bool(data.get("favorite", False)),
-            progress=_coerce_optional_int(data.get("progress")) or 0,
-            user_score=_coerce_optional_float(data.get("user_score")),
+            progress=_coerce_optional(data.get("progress"), int) or 0,
+            user_score=_coerce_optional(data.get("user_score"), float),
             notes=_coerce_str(data.get("notes")),
             added_at=_coerce_str(data.get("added_at")),
             updated_at=_coerce_str(data.get("updated_at")),
+            **kwargs,
         )
 
     def to_dict(self) -> dict[str, Any]:

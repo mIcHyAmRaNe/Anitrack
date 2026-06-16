@@ -14,6 +14,9 @@ def main() -> int:
         "--name=Anitrack",
         "--hidden-import=PyQt6.sip",
         "--collect-all=qfluentwidgets",
+        # Bundle theme assets so the bundled exe can read them from sys._MEIPASS.
+        "--add-data=app/theme/theme.json;app/theme/",
+        "--add-data=app/resources/qss;app/resources/qss/",
         "--noconfirm",
         "--clean",
         "main.py",

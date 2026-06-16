@@ -1,10 +1,9 @@
-"""Recommendations card routing to the anime detail page on click."""
-
 from __future__ import annotations
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QMouseEvent
 
+from ...config.app_config import AppConfig
 from ...models.anime import Anime, jpg_url_from_jikan
 from ..signal_bus import signalBus
 from .base_card import BaseCard
@@ -19,7 +18,17 @@ class RecommendationCard(BaseCard):
             title=entry.get("title", ""),
             image_url=jpg_url_from_jikan(entry),
         )
-        super().__init__(anime, content_h=195, card_w=130, parent=parent)
+        theme = AppConfig.theme()
+        super().__init__(
+            anime,
+            content_h=theme.get(
+                "ui", "cards", "recommendation", "size", "height", default=195
+            ),
+            card_w=theme.get(
+                "ui", "cards", "recommendation", "size", "width", default=130
+            ),
+            parent=parent,
+        )
 
     def mouseReleaseEvent(self, e: QMouseEvent) -> None:
         if self.anime.mal_id and e.button() == Qt.MouseButton.LeftButton:

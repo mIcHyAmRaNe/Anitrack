@@ -8,23 +8,24 @@ from PyQt6.QtWidgets import (
     QDialogButtonBox,
     QFileDialog,
     QKeySequenceEdit,
-    QLabel,
     QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
 from qfluentwidgets import (
+    BodyLabel,
     ExpandGroupSettingCard,
     FolderListSettingCard,
     MessageBox,
     PushSettingCard,
+    RangeSettingCard,
     ScrollArea,
     SettingCard,
     SettingCardGroup,
     TitleLabel,
 )
-from qfluentwidgets import FluentIcon as FIF
 
+from ...config.app_config import AppConfig
 from ...config.settings import cfg
 from ...models.library import get_library, library_path
 from ..signal_bus import signalBus
@@ -36,7 +37,7 @@ class _ShortcutDialog(QDialog):
         self.setWindowTitle("Set Shortcut")
         self._edit = QKeySequenceEdit(QKeySequence(current), self)
         layout = QVBoxLayout(self)
-        layout.addWidget(QLabel("Press the new shortcut:"))
+        layout.addWidget(BodyLabel("Press the new shortcut:"))
         layout.addWidget(self._edit)
         btns = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
@@ -49,11 +50,34 @@ class _ShortcutDialog(QDialog):
         return self._edit.keySequence().toString()
 
 
+class _LocalFoldersCard(FolderListSettingCard):
+    _HINT = (
+        "Add any folder where you keep local copies of anime episodes "
+        "or fansubs. Once added, Anitrack will be able to jump straight "
+        "to these locations when you open a file from the detail page, "
+        "so you don't have to hunt through your filesystem by hand. "
+        "Nothing in these folders is modified — they're only used as "
+        "quick-access destinations."
+    )
+
+    def __init__(
+        self, configItem, title: str, content: str, directory: str, parent=None
+    ) -> None:
+        super().__init__(configItem, title, content, directory, parent)
+        self.hint_label = BodyLabel(self._HINT, self.view)
+        self.hint_label.setWordWrap(True)
+        self.hint_label.setProperty("role", "localFoldersHint")
+        self.viewLayout.insertWidget(0, self.hint_label)
+
+
 class SettingsPage(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("settingsInterface")
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+
+        theme = AppConfig.theme()
+        self._icon_size = theme.get("ui", "tool_button_icon_size", default=24)
 
         self.scrollArea = ScrollArea(self)
         self.scrollArea.setWidgetResizable(True)
@@ -61,21 +85,21 @@ class SettingsPage(QWidget):
             Qt.ScrollBarPolicy.ScrollBarAlwaysOff
         )
         self.scrollArea.enableTransparentBackground()
-        self.scrollArea.setStyleSheet(
-            "QScrollArea{background:transparent;border:none;}"
-        )
-        viewport = self.scrollArea.viewport()
-        if viewport is not None:
-            viewport.setStyleSheet("background:transparent;")
-
         self.scrollArea.setSizePolicy(
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding
         )
 
         self.host = QWidget(self.scrollArea)
         self.hostLayout = QVBoxLayout(self.host)
-        self.hostLayout.setContentsMargins(36, 28, 36, 28)
-        self.hostLayout.setSpacing(12)
+        self.hostLayout.setContentsMargins(
+            theme.get("ui", "pages", "settings", "page_padding", "l", default=36),
+            theme.get("ui", "pages", "settings", "page_padding", "t", default=28),
+            theme.get("ui", "pages", "settings", "page_padding", "r", default=36),
+            theme.get("ui", "pages", "settings", "page_padding", "b", default=28),
+        )
+        self.hostLayout.setSpacing(
+            theme.get("ui", "pages", "settings", "page_spacing", default=12)
+        )
         self.host.setLayout(self.hostLayout)
         self.scrollArea.setWidget(self.host)
 
@@ -85,6 +109,9 @@ class SettingsPage(QWidget):
 
         self.hostLayout.addSpacing(24)
         self._setup_shortcuts_section()
+
+        self.hostLayout.addSpacing(24)
+        self._setup_api_limits_section()
 
         self.hostLayout.addSpacing(24)
         self._setup_library_section()
@@ -97,11 +124,18 @@ class SettingsPage(QWidget):
 
     def _setup_shortcuts_section(self) -> None:
         self._shortcutsCard = ExpandGroupSettingCard(
-            FIF.CANCEL,
+            AppConfig.themed_icon("ArrowReset.svg"),
             "Shortcuts",
             "Configure keyboard shortcuts",
             parent=self.host,
         )
+        # ExpandGroupSettingCard has HeaderSettingCard child with iconLabel
+        for child in self._shortcutsCard.findChildren(object):
+            if type(child).__name__ == "HeaderSettingCard" and hasattr(
+                child, "iconLabel"
+            ):
+                child.iconLabel.setFixedSize(self._icon_size, self._icon_size)
+                break
         self.hostLayout.addWidget(self._shortcutsCard)
 
         s = QSettings("Shortcuts")
@@ -110,11 +144,12 @@ class SettingsPage(QWidget):
 
         self._escCard = PushSettingCard(
             "Change\u2026",
-            FIF.CANCEL,
+            AppConfig.themed_icon("ArrowReset.svg"),
             "Go Back",
             s.value("goBack", dflt_esc),
             self._shortcutsCard,
         )
+        self._escCard.setIconSize(self._icon_size, self._icon_size)
         self._escCard.clicked.connect(
             lambda: self._change_shortcut("goBack", self._escCard, dflt_esc)
         )
@@ -122,11 +157,12 @@ class SettingsPage(QWidget):
 
         self._findCard = PushSettingCard(
             "Change\u2026",
-            FIF.SEARCH,
+            AppConfig.themed_icon("Search.svg"),
             "Focus Search",
             s.value("focusSearch", dflt_find),
             self._shortcutsCard,
         )
+        self._findCard.setIconSize(self._icon_size, self._icon_size)
         self._findCard.clicked.connect(
             lambda: self._change_shortcut("focusSearch", self._findCard, dflt_find)
         )
@@ -143,14 +179,62 @@ class SettingsPage(QWidget):
                 card.setContent(seq)
                 signalBus.shortcutsChanged.emit()
 
+    def _setup_api_limits_section(self) -> None:
+        self._limitsCard = ExpandGroupSettingCard(
+            AppConfig.themed_icon("Search.svg"),
+            "API Limits",
+            "Control how much data is fetched from the API",
+            parent=self.host,
+        )
+        # ExpandGroupSettingCard has HeaderSettingCard child with iconLabel
+        for child in self._limitsCard.findChildren(object):
+            if type(child).__name__ == "HeaderSettingCard" and hasattr(
+                child, "iconLabel"
+            ):
+                child.iconLabel.setFixedSize(self._icon_size, self._icon_size)
+                break
+        self.hostLayout.addWidget(self._limitsCard)
+
+        self._suggestionsCard = RangeSettingCard(
+            cfg.suggestions_limit,
+            AppConfig.themed_icon("Search.svg"),
+            "Suggestions Limit",
+            "Max search suggestions shown while typing",
+            parent=self._limitsCard,
+        )
+        self._suggestionsCard.setIconSize(self._icon_size, self._icon_size)
+        self._limitsCard.addGroupWidget(self._suggestionsCard)
+
+        self._resultsCard = RangeSettingCard(
+            cfg.result_limit,
+            AppConfig.themed_icon("Globe.svg"),
+            "Result Limit",
+            "Max search results returned per query",
+            parent=self._limitsCard,
+        )
+        self._resultsCard.setIconSize(self._icon_size, self._icon_size)
+        self._limitsCard.addGroupWidget(self._resultsCard)
+
+        self._charCard = RangeSettingCard(
+            cfg.character_limit,
+            AppConfig.themed_icon("Filter.svg"),
+            "Character Limit",
+            "Max character details fetched per anime",
+            parent=self._limitsCard,
+        )
+        self._charCard.setIconSize(self._icon_size, self._icon_size)
+        self._limitsCard.addGroupWidget(self._charCard)
+
     def _setup_library_section(self) -> None:
         group = SettingCardGroup("Library", self.host)
+        # SettingCardGroup doesn't have iconLabel or setIconSize
+        # It only shows text, no icon
         self.hostLayout.addWidget(group)
 
-        self._foldersCard = FolderListSettingCard(
+        self._foldersCard = _LocalFoldersCard(
             cfg.localAnimeFolders,
             "Local Anime Folders",
-            "Manage folders for local anime files",
+            "Quick-access destinations for downloaded anime episodes",
             directory=QStandardPaths.writableLocation(
                 QStandardPaths.StandardLocation.MusicLocation
             ),
@@ -158,15 +242,18 @@ class SettingsPage(QWidget):
         )
         self._foldersCard.folderChanged.connect(self._on_folders_changed)
         group.addSettingCard(self._foldersCard)
+        self._foldersCard.card.iconLabel.setIcon(AppConfig.themed_icon("FolderAdd.svg"))
+        self._foldersCard.card.setIconSize(self._icon_size, self._icon_size)
 
         lib_path = library_path()
         self._pathCard = PushSettingCard(
             "Open Folder",
-            FIF.FOLDER,
+            AppConfig.themed_icon("Folder.svg"),
             "Library File",
             str(lib_path),
             group,
         )
+        self._pathCard.setIconSize(self._icon_size, self._icon_size)
         self._pathCard.clicked.connect(
             lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(lib_path.parent)))
         )
@@ -174,11 +261,12 @@ class SettingsPage(QWidget):
 
         self._loadCard = PushSettingCard(
             "Load File\u2026",
-            FIF.DOWNLOAD,
+            AppConfig.themed_icon("ArrowDownload.svg"),
             "Restore from File",
             "Load your library from a backup JSON file",
             group,
         )
+        self._loadCard.setIconSize(self._icon_size, self._icon_size)
         self._loadCard.clicked.connect(self._on_load_library)
         group.addSettingCard(self._loadCard)
 
@@ -187,10 +275,7 @@ class SettingsPage(QWidget):
 
     def _on_load_library(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
-            self,
-            "Load Library",
-            "",
-            "JSON Files (*.json)",
+            self, "Load Library", "", "JSON Files (*.json)"
         )
         if not path:
             return

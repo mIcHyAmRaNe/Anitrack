@@ -3,17 +3,13 @@ from __future__ import annotations
 from loguru import logger
 from PyQt6.QtCore import QCoreApplication, Qt, QTimer
 from PyQt6.QtGui import QFont
-from PyQt6.QtWidgets import (
-    QHBoxLayout,
-    QStackedWidget,
-    QVBoxLayout,
-    QWidget,
-)
+from PyQt6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
 from qfluentwidgets import (
     BodyLabel,
     CaptionLabel,
     FlowLayout,
     IndeterminateProgressRing,
+    PopUpAniStackedWidget,
     ScrollArea,
     SearchLineEdit,
     StrongBodyLabel,
@@ -34,6 +30,8 @@ class HomePage(QWidget):
         super().__init__(parent)
         self.setObjectName("homeInterface")
 
+        theme = AppConfig.theme()
+
         self.titleLabel = TitleLabel("Anitrack", self)
         sf = QFont(AppConfig.font_family())
         sf.setPointSize(11)
@@ -45,10 +43,13 @@ class HomePage(QWidget):
             "Search anime on MyAnimeList\u2026  (Ctrl+F)"
         )
         self.searchEdit.setClearButtonEnabled(True)
-        self.searchEdit.setFixedWidth(520)
+        self.searchEdit.setFixedWidth(
+            theme.get("ui", "pages", "home", "search_width", default=520)
+        )
 
         self.progressRing = IndeterminateProgressRing(self)
-        self.progressRing.setFixedSize(20, 20)
+        ring_size = theme.get("ui", "pages", "home", "progress_ring_size", default=20)
+        self.progressRing.setFixedSize(ring_size, ring_size)
         self.progressRing.hide()
 
         searchRow = QHBoxLayout()
@@ -71,17 +72,14 @@ class HomePage(QWidget):
             Qt.ScrollBarPolicy.ScrollBarAlwaysOff
         )
         self.scrollArea.enableTransparentBackground()
-        self.scrollArea.setStyleSheet(
-            "QScrollArea{background:transparent;border:none;}"
-        )
-        viewport = self.scrollArea.viewport()
-        if viewport is not None:
-            viewport.setStyleSheet("background:transparent;")
 
         self.gridHost = QWidget(self.scrollArea)
         self.gridLayout = FlowLayout(self.gridHost, needAni=False)
-        self.gridLayout.setContentsMargins(20, 20, 20, 20)
-        self.gridLayout.setSpacing(0)
+        grid_pad = theme.get("ui", "pages", "home", "grid_padding", default=20)
+        self.gridLayout.setContentsMargins(grid_pad, grid_pad, grid_pad, grid_pad)
+        self.gridLayout.setSpacing(
+            theme.get("ui", "pages", "home", "grid_spacing", default=0)
+        )
         self.gridHost.setLayout(self.gridLayout)
         self.scrollArea.setWidget(self.gridHost)
 
@@ -90,14 +88,21 @@ class HomePage(QWidget):
         self.emptyLabel.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.emptyLabel.setWordWrap(True)
 
-        self.stack = QStackedWidget(self)
+        self.stack = PopUpAniStackedWidget(self)
         self.stack.addWidget(self.scrollArea)
         self.stack.addWidget(self.emptyLabel)
         self.stack.setCurrentWidget(self.emptyLabel)
 
         self.vBoxLayout = QVBoxLayout(self)
-        self.vBoxLayout.setContentsMargins(36, 28, 36, 28)
-        self.vBoxLayout.setSpacing(8)
+        self.vBoxLayout.setContentsMargins(
+            theme.get("ui", "pages", "home", "page_padding", "l", default=36),
+            theme.get("ui", "pages", "home", "page_padding", "t", default=28),
+            theme.get("ui", "pages", "home", "page_padding", "r", default=36),
+            theme.get("ui", "pages", "home", "page_padding", "b", default=28),
+        )
+        self.vBoxLayout.setSpacing(
+            theme.get("ui", "pages", "home", "page_spacing", default=8)
+        )
         self.vBoxLayout.addWidget(self.titleLabel)
         self.vBoxLayout.addWidget(self.subtitleLabel)
         self.vBoxLayout.addSpacing(6)
@@ -130,19 +135,23 @@ class HomePage(QWidget):
 
     def _stop_worker(self, attr: str) -> None:
         worker = getattr(self, attr, None)
-        if worker is not None:
-            try:
-                worker.finished_with_results.disconnect()
-            except TypeError:
-                pass
-            try:
-                worker.failed.disconnect()
-            except TypeError:
-                pass
-            worker.quit()
-            worker.wait()
-            worker.deleteLater()
-            setattr(self, attr, None)
+        if worker is None:
+            return
+        try:
+            worker.finished_with_results.disconnect()
+        except TypeError:
+            pass
+        try:
+            worker.failed.disconnect()
+        except TypeError:
+            pass
+        worker.requestInterruption()
+        worker.quit()
+        if not worker.wait(2000):
+            worker.terminate()
+            worker.wait(1000)
+        worker.deleteLater()
+        setattr(self, attr, None)
 
     def _load_suggestions(self) -> None:
         self._show_suggestions = True

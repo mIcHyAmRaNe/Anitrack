@@ -1,7 +1,7 @@
 # -*- mode: python ; coding: utf-8 -*-
 from PyInstaller.utils.hooks import collect_all
 
-datas = []
+datas = [('app/theme/theme.json', 'app/theme/'), ('app/resources/qss', 'app/resources/qss/')]
 binaries = []
 hiddenimports = ['PyQt6.sip']
 tmp_ret = collect_all('qfluentwidgets')

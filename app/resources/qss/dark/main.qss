@@ -1,0 +1,317 @@
+/* Anitrack global QSS — Catppuccin Frappé (dark).
+ *
+ * This file is loaded by the StyleSheet.MAIN entry in app/ui/style_sheet.py
+ * and applied to the top-level FluentWindow. Page-specific styles (objectName
+ * selectors) live alongside it in this directory.
+ *
+ * Color placeholders --ThemeColorPrimary / --FontFamilies are substituted by
+ * qfluentwidgets' renderQss() at load time. We deliberately lean on those —
+ * hardcoded hex values here would diverge from the qfw-resolved accent.
+ */
+
+/* --- Window + nav -------------------------------------------------------- */
+
+FluentWindow {
+ background-color: #303446; /* Catppuccin Frappé base */
+}
+
+FluentWindowBase > QWidget {
+ background-color: transparent;
+}
+
+QStackedWidget {
+ background-color: transparent;
+}
+
+/* Navigation panel itself is themed by ``MainWindow._paint_nav_with_catppuccin``
+ * via qfw's ``CustomStyleSheet`` machinery (the panel calls ``setStyleSheet``
+ * during ``__init__`` and shadows anything we set on the window). */
+
+
+/* Tame the qfw title label globally; pages no longer need a setStyleSheet. */
+TitleLabel,
+StrongBodyLabel {
+    color: #c6d0f5;                       /* Catppuccin Frappé text */
+}
+
+CaptionLabel,
+BodyLabel {
+    color: #b5bfe2;                       /* Catppuccin Frappé subtext1 */
+}
+
+/* --- Page-level scroll areas --------------------------------------------- *
+ * The pages below all use QScrollArea + qfw's transparent-background helper.
+ * Strip the off-white default + the 1px default border so the FluentWindow
+ * backdrop shows through.
+ */
+
+QWidget#homeInterface QScrollArea,
+QWidget#homeInterface QScrollArea > QWidget > QWidget,
+QWidget#homeInterface QScrollArea QWidget {
+    background-color: transparent;
+    border: none;
+}
+
+QWidget#settingsInterface QScrollArea,
+QWidget#settingsInterface QScrollArea > QWidget > QWidget,
+QWidget#settingsInterface QScrollArea QWidget {
+    background-color: transparent;
+    border: none;
+}
+
+/* Hint label inside the Local Anime Folders card — softer subtext so it
+ * reads as documentation rather than a primary instruction. */
+QWidget#settingsInterface QLabel[role="localFoldersHint"] {
+    color: #b5bfe2;
+    font-size: 12px;
+    padding: 4px 16px 8px 16px;
+    background-color: transparent;
+}
+
+QWidget#animeDetailInterface QScrollArea,
+QWidget#animeDetailInterface QScrollArea > QWidget > QWidget,
+QWidget#animeDetailInterface QScrollArea QWidget {
+    background-color: transparent;
+    border: none;
+}
+
+/* --- Elevated cards: subtle ring on hover -------------------------------- */
+
+ElevatedCardWidget:hover {
+    border: 1px solid #51576d;            /* Catppuccin Frappé surface1 */
+}
+
+ElevatedCardWidget {
+    background-color: transparent;
+}
+
+/* --- Empty state label --------------------------------------------------- */
+
+BodyLabel#emptyState {
+    color: #737994;                       /* Catppuccin Frappé overlay0 */
+    font-size: 14px;
+}
+
+/* --- Section titles (DetailPage horizontal sections) -------------------- */
+
+StrongBodyLabel#sectionTitle_Characters,
+StrongBodyLabel#sectionTitle_Relations,
+StrongBodyLabel#sectionTitle_Recommendations,
+StrongBodyLabel[role="sectionTitle"] {
+    font-size: 16px;
+    font-weight: 600;
+    color: #c6d0f5;
+}
+
+/* --- About page --------------------------------------------------------- *
+ * About page chips, version pill, info card. */
+
+QWidget#aboutInterface QLabel[role="versionPill"] {
+    background-color: #414559;            /* Catppuccin Frappé surface0 */
+    color: #c6d0f5;
+    border-radius: 8px;
+    padding: 4px 10px;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+QWidget#aboutInterface QLabel[role="devLabel"] {
+    color: #b5bfe2;
+    font-size: 13px;
+}
+
+QWidget#aboutInterface QLabel[role="poweredLabel"] {
+    color: #838ba7;
+    font-size: 11px;
+}
+
+/* Tech chips: rounded ElevatedCardWidget with a single icon + label. */
+QWidget#aboutInterface ElevatedCardWidget[role="techChip"] {
+    background-color: #414559;
+    border: 1px solid #51576d;
+}
+QWidget#aboutInterface ElevatedCardWidget[role="techChip"]:hover {
+    background-color: #51576d;
+}
+QWidget#aboutInterface ElevatedCardWidget[role="techChip"] BodyLabel {
+    color: #c6d0f5;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+/* Info card (About page): transparent so only the radius-bordered tech
+ * chips stand out as cards. The body text still reads on the page's
+ * Catppuccin background. */
+QWidget#aboutInterface ElevatedCardWidget[role="infoCard"] {
+    background-color: transparent;
+    border: none;
+}
+
+/* --- Detail page badges/scores/header ----------------------------------- */
+
+QWidget#animeDetailInterface QWidget#detailHeader {
+    background-color: #292c3c;
+    border-bottom: 1px solid #414559;
+}
+
+QWidget#animeDetailInterface QLabel[role="scoreLabel"] {
+    color: --ThemeColorPrimary;
+    font-size: 18px;
+    font-weight: 700;
+}
+
+QWidget#animeDetailInterface QLabel[role="rankLabel"] {
+    color: #b5bfe2;
+    font-size: 13px;
+}
+
+/* --- List page (library tables) ----------------------------------------- */
+
+QWidget#ListPageLibrary QLabel[role="rowMenu"] {
+    background-color: transparent;
+}
+
+/* Status badge inside BaseCard */
+QLabel[role="statusBadge"] {
+    background-color: rgba(0, 0, 0, 0.55);
+    border-radius: 6px;
+    padding: 2px;
+}
+
+QLabel[role="favoriteBadge"] {
+    background-color: rgba(0, 0, 0, 0.55);
+    border-radius: 6px;
+    padding: 2px;
+}
+
+
+/* AnimeCard title badge — plain QLabel whose paint is driven by the
+ * gradient overlay below. The label itself is transparent; the
+ * visible coloured band is ``QWidget[role="bottomOverlay"]``, which is a
+ * full-width banner sized/positioned by Python.
+ *
+ * (We previously painted a gradient directly on this label, but a 100%
+ * full-width Netflix-style bottom banner reads better — see the
+ * ``bottom_overlay`` rule above.) */
+QLabel[role="cardTitle"] {
+    background-color: transparent;
+    color: #ffffff;
+    padding: 6px 8px;
+    font-size: 12px;
+    font-weight: 700;
+}
+
+/* --- Card hover tip ---------------------------------------------------- *
+ * Bubble shown on mouse hover over an anime card. The view objectName is
+ * ``BaseCardHoverTipView``; descendants identify themselves with the
+ * ``role`` dynamic properties below. The fragment between the
+ * ``{HOVER_TIP_BEGIN}`` / ``{HOVER_TIP_END}`` markers is loaded by
+ * ``BaseCard._HoverTipView`` at tip-show time and applied via
+ * ``setStyleSheet`` (TeachingTip is a top-level window so it does not
+ * inherit the global QSS). */
+{HOVER_TIP_BEGIN}
+
+QLabel[role="hoverTipInfo"] {
+    background-color: transparent;
+    color: #c6d0f5;
+    font-size: 11px;
+    font-weight: 600;
+}
+
+/* Semantic hover-tip badges — each variant uses a Catppuccin accent as a
+ * pill. Foreground is computed per flavor so badges keep a legible contrast
+ * against their (translucent) background. */
+QLabel[role="hoverTipBadge"] {
+    border-radius: 6px;
+    padding: 3px 8px;
+    font-size: 11px;
+    font-weight: 600;
+}
+
+QLabel[role="hoverTipBadgeType"] {
+    background-color: #1e66f5;
+    color: #eff1f5;
+}
+QLabel[role="hoverTipBadgeEpisodes"] {
+    background-color: #fe640b;
+    color: #eff1f5;
+}
+QLabel[role="hoverTipBadgeYear"] {
+    background-color: #209fb5;
+    color: #eff1f5;
+}
+QLabel[role="hoverTipBadgeScore"] {
+    background-color: #ca9ee6;
+    color: #303446;
+}
+QLabel[role="hoverTipBadgeStatus"] {
+    background-color: #40a02b;
+    color: #eff1f5;
+}
+QLabel[role="hoverTipBadgeGenre"] {
+    background-color: #51576d;
+    color: #c6d0f5;
+}
+QLabel[role="hoverTipBadgeDefault"] {
+    background-color: #626880;
+    color: #c6d0f5;
+}
+
+/* Legacy tag style — kept so old call sites still render gracefully. */
+QLabel[role="hoverTipTag"] {
+    background-color: #51576d;
+    color: #c6d0f5;
+    border-radius: 6px;
+    padding: 3px 8px;
+    font-size: 10px;
+    font-weight: 600;
+}
+
+QLabel[role="hoverTipSynopsis"] {
+    background-color: transparent;
+    color: #b5bfe2;
+    font-size: 11px;
+    font-weight: 400;
+    line-height: 1.45em;
+}
+{HOVER_TIP_END}
+
+/* --- BaseCard dim overlay --------------------------------------------- *
+ * Layered on top of the cover image. At rest it dims the artwork so the
+ * cover reads as part of the page background; on hover the layer fades
+ * to transparent, "lighting" the card. The actual alpha values are
+ * parameterised in theme.json (``cards.base.dim_layer.alpha_idle`` and
+ * ``alpha_hover``) and applied to the widget's ``QGraphicsOpacityEffect``
+ * at runtime — these state-specific QSS rules are just to make the
+ * colour swap visible during transitions and to host the border radii.
+ *
+ * ``dim_overlay`` lives two levels deep (BaseCard > cover_label >
+ * dim_overlay) so we use a descendant selector instead of ``>``. */
+QWidget[role="dimOverlay"][dimState="idle"] {
+    background-color: #000000;
+}
+QWidget[role="dimOverlay"][dimState="hover"] {
+    background-color: #000000;
+}
+QWidget[role="dimOverlay"] {
+    border-bottom-left-radius: 10px;
+    border-bottom-right-radius: 10px;
+    border-top-left-radius: 10px;
+    border-top-right-radius: 10px;
+}
+
+/* --- Selection toggle button ------------------------------------- */
+
+TransparentToolButton[role="selectBtn"] {
+    background: transparent;
+}
+
+TransparentToolButton[role="selectBtn"]:checked {
+    background: transparent;
+}
+
+/* --- Hyperlink --------------------------------------------------- */
+
+HyperlinkLabel {
+    color: --ThemeColorPrimary;
+}

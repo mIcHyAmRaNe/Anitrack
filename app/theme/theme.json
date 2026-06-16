@@ -1,0 +1,166 @@
+{
+  "ui": {
+    "window": {
+      "min_size": { "width": 960, "height": 600 },
+      "default_size": { "width": 1200, "height": 760 }
+    },
+    "font": {
+      "family": "Segoe UI",
+      "default_size": 10
+    },
+    "tool_button_icon_size": 20,
+    "cards": {
+      "base": {
+        "size": { "width": 210, "height": 283 },
+        "radius": 10,
+        "title_height": 34,
+        "title_badge": { "light": "red", "dark": "red" },
+        "status_badge_size": 24,
+        "status_badge_offset": { "x": 8, "y": 8 },
+        "status_badge_icon_size": 18,
+        "bottom_overlay": {
+          "height": 70,
+          "gradient_stop_0": 0,
+          "gradient_stop_4": 90,
+          "gradient_stop_7": 170,
+          "gradient_stop_1": 220
+        },
+        "dim_layer": {
+          "alpha_idle": 0.2,
+          "alpha_hover": 0.0,
+          "color": { "light": "#1e1e28", "dark": "#000000" },
+          "duration_ms": 160
+        },
+        "context_menu": {
+          "add_to_status_icons": true
+        }
+      },
+      "anime": {
+        "heart_size": 32,
+        "heart_offset": { "x_right": 38, "y": 6 }
+      },
+      "recommendation": { "size": { "width": 130, "height": 195 } },
+      "relation": { "size": { "width": 130, "height": 195 } },
+      "character": {
+        "size": { "width": 100, "height": 140 },
+        "radius": 8,
+        "avatar_radius": 42,
+        "name_max_chars": 24,
+        "padding": { "l": 6, "t": 8, "r": 6, "b": 8 },
+        "spacing": 4
+      },
+      "trailer": {
+        "thumb_height": 200,
+        "widget_extra_height": 40,
+        "radius": 10,
+        "spacing": 4
+      },
+      "hover_tip": {
+        "width": 320,
+        "max_chars": 220,
+        "show_delay_ms": 150,
+        "spacing_xs": 4,
+        "spacing_sm": 8,
+        "spacing_md": 10,
+        "margins": { "l": 14, "t": 12, "r": 14, "b": 12 },
+        "tag_padding": { "l": 8, "t": 3, "r": 8, "b": 3 },
+        "tag_radius": 6,
+        "badges_per_row_max": 4,
+        "badge_font_size": 11,
+        "badge_font_weight": "600",
+        "font_sizes": { "xs": 10, "sm": 11, "md": 12 },
+        "font_weights": {
+          "regular": "400",
+          "medium": "500",
+          "semibold": "600",
+          "bold": "700"
+        },
+        "badges": {
+          "type": { "light": "#1e66f5", "dark": "#8caaee" },
+          "episodes": { "light": "#fe640b", "dark": "#ef9f76" },
+          "year": { "light": "#209fb5", "dark": "#85c1dc" },
+          "score": { "light": "#8839ef", "dark": "#ca9ee6" },
+          "status": { "light": "#40a02b", "dark": "#a6d189" },
+          "genre": { "light": "#ccd0da", "dark": "#51576d" },
+          "default": { "light": "#7c7f93", "dark": "#838ba7" }
+        }
+      }
+    },
+    "pages": {
+      "home": {
+        "search_width": 520,
+        "progress_ring_size": 20,
+        "grid_padding": 20,
+        "grid_spacing": 0,
+        "page_padding": { "l": 36, "t": 28, "r": 36, "b": 28 },
+        "page_spacing": 8
+      },
+      "list": {
+        "search_width": 260,
+        "thumb_size": { "width": 50, "height": 70 },
+        "filter": {
+          "type_min_width": 110,
+          "genre_min_width": 120,
+          "status_min_width": 120,
+          "score_min_width": 110,
+          "spacing": 8
+        },
+        "filter_spacing": 8,
+        "selection_toolbar_spacing": 8,
+        "table_radius": 8,
+        "default_row_height": 82,
+        "page_padding": { "l": 36, "t": 28, "r": 36, "b": 28 },
+        "page_spacing": 12,
+        "cell": {
+          "checkbox_margins": { "l": 8, "t": 0, "r": 8, "b": 0 },
+          "thumb_padding": { "l": 6, "t": 4, "r": 6, "b": 4 },
+          "title_padding": { "l": 12, "t": 6, "r": 12, "b": 6 },
+          "title_spacing": 2,
+          "menu_btn_size": 32
+        }
+      },
+      "detail": {
+        "header_height": 56,
+        "header_padding": { "l": 28, "t": 8, "r": 28, "b": 8 },
+        "scroll_padding": { "l": 28, "t": 24, "r": 28, "b": 40 },
+        "scroll_spacing": 24,
+        "section_spacing": 8,
+        "horizontal_scroll_extra_height": 8,
+        "horizontal_host_spacing": 4,
+        "top_row_spacing": 32,
+        "left_panel_spacing": 16,
+        "cover_size": { "width": 260, "height": 370 },
+        "cover_radius": 10,
+        "status_button_size": 42,
+        "status_button_spacing": 8,
+        "right_panel_spacing": 12,
+        "badges_spacing": 4,
+        "score_rank_spacing": 16,
+        "genres_spacing": 4,
+        "spinner_size": 24,
+        "spinner_top_padding": 2,
+        "recommendation_spacing": 12,
+        "trailer_section_spacing": 8
+      },
+      "settings": {
+        "page_padding": { "l": 36, "t": 28, "r": 36, "b": 28 },
+        "page_spacing": 12
+      },
+      "about": {
+        "icon_size": 72,
+        "info_card_radius": 12,
+        "info_card_padding": { "l": 24, "t": 20, "r": 24, "b": 20 },
+        "info_card_spacing": 12,
+        "info_card_min_width": 500,
+        "page_padding": { "l": 64, "t": 24, "r": 64, "b": 24 },
+        "page_spacing": 8,
+        "tagline_to_card_spacing": 24,
+        "tech_row_spacing": 8,
+        "tech_chip_radius": 8,
+        "tech_chip_icon_size": 16,
+        "tech_chip_padding": { "l": 10, "t": 6, "r": 12, "b": 6 },
+        "tech_chip_spacing": 4
+      }
+    }
+  }
+}

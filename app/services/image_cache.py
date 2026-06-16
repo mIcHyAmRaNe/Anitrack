@@ -3,11 +3,11 @@ from __future__ import annotations
 import hashlib
 import time
 import weakref
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable
 
 from loguru import logger
-from PyQt6.QtCore import QByteArray, QObject, Qt, QUrl, pyqtSignal
+from PyQt6.QtCore import QObject, Qt, QUrl, pyqtSignal
 from PyQt6.QtGui import QColor, QImage, QPainter, QPainterPath, QPixmap
 from PyQt6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
 
@@ -45,10 +45,8 @@ class ImageLoader(QObject):
 
     @staticmethod
     def _evict_old(max_age_days: int = 30) -> None:
-        cache_dir = cachedir()
-        now = time.time()
-        cutoff = now - max_age_days * 86400
-        for p in cache_dir.iterdir():
+        cutoff = time.time() - max_age_days * 86400
+        for p in cachedir().iterdir():
             if p.is_file() and p.stat().st_mtime < cutoff:
                 try:
                     p.unlink()
@@ -58,7 +56,7 @@ class ImageLoader(QObject):
     def load(self, url: str, callback: Callable | None = None) -> None:
         _validate_url(url)
         url = url.strip()
-        if callback is not None:
+        if callback:
             self._callbacks.setdefault(url, []).append(weakref.WeakMethod(callback))
         if url in self._pending:
             return
@@ -91,31 +89,41 @@ class ImageLoader(QObject):
     def _on_finished(self, reply: QNetworkReply) -> None:
         url = self._in_flight.pop(reply, "")
         self._pending.discard(url)
-        try:
-            if reply.error() != QNetworkReply.NetworkError.NoError:
-                logger.warning(
-                    "Image download failed: {} (error {})", url, reply.error()
-                )
-                self.failed.emit(url)
-                return
-            data: QByteArray = reply.readAll()
-        finally:
-            reply.deleteLater()
-        if not url:
-            return
-        pix = QPixmap()
-        if not pix.loadFromData(data):
-            logger.warning("Image decode failed: {}", url)
+        if reply.error() != QNetworkReply.NetworkError.NoError:
+            logger.warning("Image download failed: {} (error {})", url, reply.error())
             self.failed.emit(url)
-            return
-        try:
-            self._cache_path(url).write_bytes(data.data())
-        except OSError as e:
-            logger.warning("Image cache write failed: {} ({})", url, e)
-        self._emit_loaded(url, pix)
+        elif url:
+            data = reply.readAll()
+            pix = QPixmap()
+            if pix.loadFromData(data):
+                try:
+                    self._cache_path(url).write_bytes(data.data())
+                except OSError:
+                    pass
+                self._emit_loaded(url, pix)
+            else:
+                logger.warning("Image decode failed: {}", url)
+                self.failed.emit(url)
+        reply.deleteLater()
 
     def _cache_path(self, url: str) -> Path:
         return self._cache_dir / hashurl(url)
+
+    def shutdown(self) -> None:
+        """Abort all in-flight network requests and drop pending callbacks."""
+        try:
+            self._nam.finished.disconnect(self._on_finished)
+        except (TypeError, RuntimeError):
+            pass
+        for reply in list(self._in_flight.keys()):
+            try:
+                if not reply.isFinished():
+                    reply.abort()
+            except RuntimeError:
+                pass
+        self._in_flight.clear()
+        self._pending.clear()
+        self._callbacks.clear()
 
 
 _imageloader: ImageLoader | None = None
@@ -126,6 +134,22 @@ def image_loader() -> ImageLoader:
     if _imageloader is None:
         _imageloader = ImageLoader()
     return _imageloader
+
+
+def shutdown_image_loader() -> None:
+    """Abort pending image requests and release the singleton on shutdown."""
+    global _imageloader
+    if _imageloader is None:
+        return
+    try:
+        _imageloader.shutdown()
+        _imageloader.deleteLater()
+        from PyQt6.QtCore import QCoreApplication
+
+        QCoreApplication.processEvents()
+    except RuntimeError:
+        pass
+    _imageloader = None
 
 
 def rounded_pixmap(pix: QPixmap, radius: int) -> QPixmap:
